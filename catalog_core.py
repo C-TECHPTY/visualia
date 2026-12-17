@@ -303,8 +303,9 @@ def logo_prompt_rule(job: ProductJob) -> str:
     )
     if zone:
         rule += (
-            f" Deja {zone} completamente libre (aprox. 32% del ancho y 16% del alto), "
-            "con fondo limpio y sin texto, producto ni objetos importantes, reservada para el logotipo."
+            f" Deja {zone} libre (aprox. 32% del ancho y 16% del alto): sin texto, producto, "
+            "iconos ni objetos importantes. En esa zona continúa el mismo fondo natural de la escena; "
+            "NO dibujes recuadros, rectángulos, paneles, etiquetas, marcos ni manchas blancas para el logotipo."
         )
     return rule
 

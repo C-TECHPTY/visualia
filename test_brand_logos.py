@@ -96,6 +96,24 @@ class BrandLogoTests(unittest.TestCase):
             self.assertEqual(result.convert("RGB").getpixel((60, 60)), (0, 0, 0))
             self.assertEqual(result.convert("RGB").getpixel((900, 900)), (200, 180, 150))
 
+    def test_transparent_logo_has_no_box_behind_it(self):
+        output = self.root / "salida.png"
+        Image.new("RGB", (1080, 1080), (200, 180, 150)).save(output)
+        logo_image = Image.new("RGBA", (400, 120), (0, 0, 0, 0))
+        logo_image.paste((20, 20, 20, 255), (150, 40, 250, 80))  # only the "letters" are opaque
+        logo = self.logos / "FINECASA.png"
+        logo.parent.mkdir(parents=True, exist_ok=True)
+        logo_image.save(logo)
+        apply_logo_to_image(output, logo, "Recuadro de marca (superior izquierda)", 25)
+        with Image.open(output) as result:
+            rgb = result.convert("RGB")
+            # Corners of the logo area keep the photo background: no white or dark panel.
+            for point in ((30, 30), (45, 45), (300, 45), (45, 100)):
+                self.assertEqual(rgb.getpixel(point), (200, 180, 150), point)
+            # The opaque strokes of the logo are still drawn.
+            dark = sum(1 for x in range(0, 400) for y in range(0, 200) if rgb.getpixel((x, y)) == (20, 20, 20))
+            self.assertGreater(dark, 100)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -172,7 +172,7 @@ calidad, tamaño, coste estimado y duración. Los errores individuales no detien
 .\build_exe.bat
 ```
 
-Para esta versión el ejecutable queda en `dist\1.4.5`. El script no copia `.env`; configura la clave
+Para esta versión el ejecutable queda en `dist\1.4.6`. El script no copia `.env`; configura la clave
 desde la aplicación.
 
 ## Crear instalador profesional de Windows
@@ -184,7 +184,7 @@ acceso directo opcional, menú Inicio y desinstalador.
 .\crear_instalador.bat
 ```
 
-El resultado queda en `dist\installer\Instalador_VISUALIA_1.4.5.exe`. La configuración privada y la clave API
+El resultado queda en `dist\installer\Instalador_VISUALIA_1.4.6.exe`. La configuración privada y la clave API
 se guardan en `%LOCALAPPDATA%\Visualia\.env`; no se incluyen en el instalador y se conservan al actualizar.
 
 ## Pruebas

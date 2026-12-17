@@ -76,7 +76,7 @@ from catalog_core import (
 APP_NAME = "Generador de Imágenes por Lote"
 BRAND_NAME = "VISUALIA"
 APP_AUTHOR = "Creado por NELSON SANCHEZ DILLON"
-APP_VERSION = "1.4.5"
+APP_VERSION = "1.4.6"
 GITHUB_REPOSITORY = "C-TECHPTY/visualia"
 LATEST_RELEASE_API = f"https://api.github.com/repos/{GITHUB_REPOSITORY}/releases/latest"
 API_SIZES = ("1024x1024", "1536x1024", "1024x1536")
@@ -372,38 +372,39 @@ def apply_logo_to_image(
             base.save(image_path, "PNG")
 
 
-def _logo_background(logo: Image.Image) -> tuple[int, int, int, int]:
-    """Pick a panel colour that keeps the original logo readable.
+def _logo_has_transparency(logo: Image.Image) -> bool:
+    """True when the logo file brings its own transparent background (PNG/WEBP with alpha)."""
+    return logo.getchannel("A").getextrema()[0] < 250
 
-    A logo with its own solid background (for example white letters on black)
-    keeps that colour so the panel and the logo look like one block. A
-    transparent logo gets a dark panel when its strokes are light and a white
-    panel when they are dark.
-    """
+
+def _logo_background(logo: Image.Image) -> tuple[int, int, int, int]:
+    """Colour of an opaque logo's own background, taken from its most frequent corner."""
     width, height = logo.size
     corners = [logo.getpixel((x, y)) for x, y in ((0, 0), (width - 1, 0), (0, height - 1), (width - 1, height - 1))]
-    if all(pixel[3] > 240 for pixel in corners):
-        # Use the most frequent corner colour so mixed corners never produce a muddy grey.
-        red, green, blue = max(corners, key=lambda pixel: sum(
-            1 for other in corners if sum(abs(pixel[i] - other[i]) for i in range(3)) < 60))[:3]
-        return red, green, blue, 255
-    alpha = logo.getchannel("A")
-    visible = ImageStat.Stat(logo.convert("L"), mask=alpha.point(lambda value: 255 if value > 128 else 0))
-    luminance = visible.mean[0] if visible.count[0] else 0
-    return (61, 57, 53, 245) if luminance > 150 else (255, 255, 255, 240)
+    red, green, blue = max(corners, key=lambda pixel: sum(
+        1 for other in corners if sum(abs(pixel[i] - other[i]) for i in range(3)) < 60))[:3]
+    return red, green, blue, 255
 
 
 def _paste_logo_in_brand_box(base: Image.Image, logo: Image.Image, margin: int) -> None:
-    """Draw a tidy rounded panel in the top-left corner and centre the real logo on it."""
+    """Place the real logo in the top-left brand zone.
+
+    A transparent logo (PNG/WEBP with alpha) goes straight onto the photo with no
+    box behind it. Only a logo without transparency, which already has its own
+    solid background, is extended with a little padding in that same colour so
+    its edges look tidy.
+    """
     max_width = round(base.width * 0.32)
     max_height = round(base.height * 0.15)
     if logo.width > max_width or logo.height > max_height:
         logo = ImageOps.contain(logo, (max_width, max_height), Image.Resampling.LANCZOS)
     padding = max(12, round(min(base.width, base.height) * 0.022))
-    panel_color = _logo_background(logo)
+    if _logo_has_transparency(logo):
+        base.alpha_composite(logo, (margin + padding, margin + padding))
+        return
     panel = Image.new("RGBA", (logo.width + padding * 2, logo.height + padding * 2), (0, 0, 0, 0))
     ImageDraw.Draw(panel).rounded_rectangle(
-        (0, 0, panel.width - 1, panel.height - 1), radius=max(6, padding // 2), fill=panel_color
+        (0, 0, panel.width - 1, panel.height - 1), radius=max(6, padding // 2), fill=_logo_background(logo)
     )
     panel.alpha_composite(logo, (padding, padding))
     base.alpha_composite(panel, (margin, margin))
@@ -1323,7 +1324,7 @@ class BatchImageGeneratorApp:
             " Logos por MARCA: el valor de la columna MARCA del Excel es el nombre del archivo del logo "
             "(FINECASA → FINECASA.png). Si no hay archivo se usa el logo general o el producto queda sin logo; "
             "la IA nunca dibuja logos. El logo se agrega localmente al final para conservarlo exacto; "
-            "se recomienda PNG transparente."
+            "un PNG transparente se coloca directo sobre la foto, sin recuadro."
         )
         ttk.Label(container, text=note, style="Status.TLabel", wraplength=650).grid(
             row=12, column=0, columnspan=3, sticky="w", pady=(8, 14)
