@@ -3,6 +3,16 @@
 Aplicación de escritorio para Windows que edita imágenes con OpenAI, trabaja por lotes y puede crear
 infografías comerciales con texto exacto agregado localmente.
 
+## Novedades 1.4.5: logos originales por MARCA
+
+En **Opciones avanzadas → Carpeta de logos (por MARCA)** selecciona la carpeta con los logos.
+El valor de la columna `MARCA` del Excel es el nombre del archivo: `FINECASA` usa `FINECASA.png`.
+No importan mayúsculas, tildes, espacios ni la extensión. La IA recibe la orden de no dibujar logos
+y dejar libre la esquina reservada; Visualia pega después el archivo original, exacto, en el
+**Recuadro de marca (superior izquierda)**. Si una marca no tiene archivo se usa el logo general
+opcional o el producto queda sin logo. **Revisar coincidencias y datos** y el reporte CSV indican
+qué logo se usó en cada ITEM.
+
 ## Novedades 1.4.0: fichas técnicas y Mis prompts
 
 En **Opciones avanzadas → Configurar fuente**, selecciona un Excel general o una carpeta
@@ -162,7 +172,7 @@ calidad, tamaño, coste estimado y duración. Los errores individuales no detien
 .\build_exe.bat
 ```
 
-Para esta versión el ejecutable queda en `dist\1.4.4`. El script no copia `.env`; configura la clave
+Para esta versión el ejecutable queda en `dist\1.4.5`. El script no copia `.env`; configura la clave
 desde la aplicación.
 
 ## Crear instalador profesional de Windows
@@ -174,7 +184,7 @@ acceso directo opcional, menú Inicio y desinstalador.
 .\crear_instalador.bat
 ```
 
-El resultado queda en `dist\installer\Instalador_VISUALIA_1.4.4.exe`. La configuración privada y la clave API
+El resultado queda en `dist\installer\Instalador_VISUALIA_1.4.5.exe`. La configuración privada y la clave API
 se guardan en `%LOCALAPPDATA%\Visualia\.env`; no se incluyen en el instalador y se conservan al actualizar.
 
 ## Pruebas

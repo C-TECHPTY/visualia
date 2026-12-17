@@ -1,8 +1,8 @@
 #define MyAppName "Visualia - Generador de Imágenes por Lote"
-#define MyAppVersion "1.4.4"
+#define MyAppVersion "1.4.5"
 #define MyAppPublisher "Nelson Sanchez Dillon"
 #define MyAppExeName "VISUALIA - Nelson Sanchez Dillon.exe"
-#define MyAppExeSource "..\dist\1.4.4\VISUALIA 1.4.4 - Nelson Sanchez Dillon.exe"
+#define MyAppExeSource "..\dist\1.4.5\VISUALIA 1.4.5 - Nelson Sanchez Dillon.exe"
 #define MyAppId "{{D9C71C62-54A4-48DE-B5C5-6357C5C9B4A2}"
 
 [Setup]
@@ -11,7 +11,7 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-VersionInfoVersion=1.4.4.0
+VersionInfoVersion=1.4.5.0
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription={#MyAppName}
 VersionInfoProductName={#MyAppName}
@@ -21,7 +21,7 @@ DisableProgramGroupPage=yes
 LicenseFile=LICENSE.txt
 InfoBeforeFile=README-INSTALLER.txt
 OutputDir=..\dist\installer
-OutputBaseFilename=Instalador_VISUALIA_1.4.4
+OutputBaseFilename=Instalador_VISUALIA_1.4.5
 SetupIconFile=..\assets\visualia.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName}

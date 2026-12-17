@@ -60,6 +60,8 @@ from catalog_core import (
     QUALITY_OPTIONS,
     ProductJob,
     ReportRow,
+    assign_brand_logos,
+    job_brand,
     build_product_jobs,
     choose_output_path,
     compose_infographic,
@@ -74,7 +76,7 @@ from catalog_core import (
 APP_NAME = "Generador de Imágenes por Lote"
 BRAND_NAME = "VISUALIA"
 APP_AUTHOR = "Creado por NELSON SANCHEZ DILLON"
-APP_VERSION = "1.4.4"
+APP_VERSION = "1.4.5"
 GITHUB_REPOSITORY = "C-TECHPTY/visualia"
 LATEST_RELEASE_API = f"https://api.github.com/repos/{GITHUB_REPOSITORY}/releases/latest"
 API_SIZES = ("1024x1024", "1536x1024", "1024x1536")
@@ -86,6 +88,7 @@ BATCH_LIMIT_OPTIONS = ("1", "5", "10", "Todas")
 FINAL_SOCIAL_SIZE = (1080, 1080)
 A4_PRINT_SIZE = (2480, 3508)
 LOGO_POSITION_OPTIONS = (
+    "Recuadro de marca (superior izquierda)",
     "Automatica (zona mas libre)",
     "Inferior derecha", "Inferior izquierda", "Superior derecha", "Superior izquierda", "Centro",
 )
@@ -334,6 +337,13 @@ def apply_logo_to_image(
         logo = logo.resize((target_width, target_height), Image.Resampling.LANCZOS)
 
         margin = max(16, round(min(base.width, base.height) * 0.025))
+        if position == "Recuadro de marca (superior izquierda)":
+            _paste_logo_in_brand_box(base, logo, margin)
+            if image_path.suffix.lower() in {".jpg", ".jpeg"}:
+                base.convert("RGB").save(image_path, "JPEG", quality=95, subsampling=0, optimize=True)
+            else:
+                base.save(image_path, "PNG")
+            return
         positions = {
             "Inferior derecha": (base.width - logo.width - margin, base.height - logo.height - margin),
             "Inferior izquierda": (margin, base.height - logo.height - margin),
@@ -360,6 +370,43 @@ def apply_logo_to_image(
             base.convert("RGB").save(image_path, "JPEG", quality=95, subsampling=0, optimize=True)
         else:
             base.save(image_path, "PNG")
+
+
+def _logo_background(logo: Image.Image) -> tuple[int, int, int, int]:
+    """Pick a panel colour that keeps the original logo readable.
+
+    A logo with its own solid background (for example white letters on black)
+    keeps that colour so the panel and the logo look like one block. A
+    transparent logo gets a dark panel when its strokes are light and a white
+    panel when they are dark.
+    """
+    width, height = logo.size
+    corners = [logo.getpixel((x, y)) for x, y in ((0, 0), (width - 1, 0), (0, height - 1), (width - 1, height - 1))]
+    if all(pixel[3] > 240 for pixel in corners):
+        # Use the most frequent corner colour so mixed corners never produce a muddy grey.
+        red, green, blue = max(corners, key=lambda pixel: sum(
+            1 for other in corners if sum(abs(pixel[i] - other[i]) for i in range(3)) < 60))[:3]
+        return red, green, blue, 255
+    alpha = logo.getchannel("A")
+    visible = ImageStat.Stat(logo.convert("L"), mask=alpha.point(lambda value: 255 if value > 128 else 0))
+    luminance = visible.mean[0] if visible.count[0] else 0
+    return (61, 57, 53, 245) if luminance > 150 else (255, 255, 255, 240)
+
+
+def _paste_logo_in_brand_box(base: Image.Image, logo: Image.Image, margin: int) -> None:
+    """Draw a tidy rounded panel in the top-left corner and centre the real logo on it."""
+    max_width = round(base.width * 0.32)
+    max_height = round(base.height * 0.15)
+    if logo.width > max_width or logo.height > max_height:
+        logo = ImageOps.contain(logo, (max_width, max_height), Image.Resampling.LANCZOS)
+    padding = max(12, round(min(base.width, base.height) * 0.022))
+    panel_color = _logo_background(logo)
+    panel = Image.new("RGBA", (logo.width + padding * 2, logo.height + padding * 2), (0, 0, 0, 0))
+    ImageDraw.Draw(panel).rounded_rectangle(
+        (0, 0, panel.width - 1, panel.height - 1), radius=max(6, padding // 2), fill=panel_color
+    )
+    panel.alpha_composite(logo, (padding, padding))
+    base.alpha_composite(panel, (margin, margin))
 
 
 def make_demo_image_bytes(source_path: Path, size: str) -> bytes:
@@ -535,7 +582,10 @@ def process_catalog_jobs(
                     else:
                         save_final_image(image_bytes, output_path, make_1080, make_a4)
 
-                    apply_logo_to_image(output_path, logo_path, logo_position, logo_width_percent)
+                    job_logo = job.logo_path or logo_path
+                    apply_logo_to_image(output_path, job_logo, logo_position, logo_width_percent)
+                    if job.logo_source:
+                        progress_queue.put(("log", f"Logo de {job.item_code}: {job.logo_source}"))
 
                     expected_size = A4_PRINT_SIZE if make_a4 else (1080, 1080) if make_1080 or output_style == "Infografia con texto exacto" else None
                     issues = validate_output(output_path, expected_size)
@@ -554,6 +604,7 @@ def process_catalog_jobs(
                             size,
                             unit_cost,
                             elapsed,
+                            job.logo_source or (str(job_logo) if job_logo else ""),
                         )
                     )
                     progress_queue.put(
@@ -760,7 +811,10 @@ def generate_preview(
                 compose_infographic(base_path, preview_path, job)
         else:
             save_final_image(image_bytes, preview_path, make_1080, make_a4)
-        apply_logo_to_image(preview_path, logo_path, logo_position, logo_width_percent)
+        apply_logo_to_image(preview_path, (job.logo_path if job else None) or logo_path,
+                            logo_position, logo_width_percent)
+        if job and job.logo_source:
+            progress_queue.put(("log", f"Logo de {job.item_code}: {job.logo_source}"))
 
     progress_queue.put(("preview_done", source_path, preview_path))
 
@@ -816,8 +870,9 @@ class BatchImageGeneratorApp:
         self.visible_fields = StringVar(value="Producto, Características, Tamaño, Peso, Material, Empaque, EAN")
         self.saved_prompt_name = StringVar()
         self.logo_file = StringVar()
+        self.logo_folder = StringVar()
         self.logo_position = StringVar(value=LOGO_POSITION_OPTIONS[0])
-        self.logo_width_percent = IntVar(value=12)
+        self.logo_width_percent = IntVar(value=25)
         self.skip_existing = BooleanVar(value=True)
         self.version_existing = BooleanVar(value=True)
         self.retry_count = IntVar(value=2)
@@ -1185,7 +1240,7 @@ class BatchImageGeneratorApp:
     def _show_advanced_options(self) -> None:
         window = Toplevel(self.root)
         window.title("Opciones avanzadas")
-        window.geometry("820x740")
+        window.geometry("820x800")
         window.minsize(650, 650)
         window.configure(bg=self.colors["bg"])
 
@@ -1219,20 +1274,27 @@ class BatchImageGeneratorApp:
             row=6, column=1, sticky="w", pady=(4, 12)
         )
 
-        ttk.Label(container, text="Logo para todas las salidas", style="Status.TLabel").grid(
+        ttk.Label(container, text="Carpeta de logos (por MARCA)", style="Status.TLabel").grid(
             row=7, column=0, sticky="w", pady=6
         )
-        ttk.Entry(container, textvariable=self.logo_file).grid(row=7, column=1, sticky="ew", pady=6)
-        ttk.Button(container, text="Seleccionar", command=self._select_logo_file).grid(
+        ttk.Entry(container, textvariable=self.logo_folder).grid(row=7, column=1, sticky="ew", pady=6)
+        ttk.Button(container, text="Seleccionar", command=self._select_logo_folder).grid(
             row=7, column=2, sticky="ew", padx=(8, 0), pady=6
+        )
+        ttk.Label(container, text="Logo general (opcional)", style="Status.TLabel").grid(
+            row=8, column=0, sticky="w", pady=6
+        )
+        ttk.Entry(container, textvariable=self.logo_file).grid(row=8, column=1, sticky="ew", pady=6)
+        ttk.Button(container, text="Seleccionar", command=self._select_logo_file).grid(
+            row=8, column=2, sticky="ew", padx=(8, 0), pady=6
         )
 
         logo_options = ttk.Frame(container, style="App.TFrame")
-        logo_options.grid(row=8, column=1, columnspan=2, sticky="ew", pady=(0, 8))
+        logo_options.grid(row=9, column=1, columnspan=2, sticky="ew", pady=(0, 8))
         ttk.Label(logo_options, text="Posicion", style="Status.TLabel").pack(side=LEFT)
         ttk.Combobox(
             logo_options, textvariable=self.logo_position, values=LOGO_POSITION_OPTIONS,
-            state="readonly", width=19,
+            state="readonly", width=34,
         ).pack(side=LEFT, padx=(8, 16))
         ttk.Label(logo_options, text="Tamano %", style="Status.TLabel").pack(side=LEFT)
         ttk.Spinbox(logo_options, from_=3, to=30, textvariable=self.logo_width_percent, width=5).pack(
@@ -1240,7 +1302,7 @@ class BatchImageGeneratorApp:
         )
 
         checks = ttk.Frame(container, padding=12, style="Card.TFrame")
-        checks.grid(row=9, column=0, columnspan=3, sticky="ew", pady=8)
+        checks.grid(row=10, column=0, columnspan=3, sticky="ew", pady=8)
         ttk.Checkbutton(checks, text="Omitir resultados existentes", variable=self.skip_existing).pack(anchor="w")
         ttk.Checkbutton(checks, text="Crear versiones sin reemplazar", variable=self.version_existing).pack(anchor="w")
         ttk.Checkbutton(
@@ -1248,7 +1310,7 @@ class BatchImageGeneratorApp:
         ).pack(anchor="w")
 
         retry_row = ttk.Frame(container, style="App.TFrame")
-        retry_row.grid(row=10, column=0, columnspan=3, sticky="ew", pady=8)
+        retry_row.grid(row=11, column=0, columnspan=3, sticky="ew", pady=8)
         ttk.Label(retry_row, text="Reintentos por error temporal:", style="Status.TLabel").pack(side=LEFT)
         ttk.Spinbox(retry_row, from_=0, to=5, textvariable=self.retry_count, width=5).pack(side=LEFT, padx=(8, 0))
 
@@ -1258,15 +1320,17 @@ class BatchImageGeneratorApp:
             "En Imagen IA, el prompt indica el diseño y los textos que debe mostrar."
         )
         note += (
-            " El logo se agrega localmente al final para conservarlo exacto; se recomienda PNG transparente. "
-            "La posición automática busca la zona con menos detalle para no cubrir texto o el producto."
+            " Logos por MARCA: el valor de la columna MARCA del Excel es el nombre del archivo del logo "
+            "(FINECASA → FINECASA.png). Si no hay archivo se usa el logo general o el producto queda sin logo; "
+            "la IA nunca dibuja logos. El logo se agrega localmente al final para conservarlo exacto; "
+            "se recomienda PNG transparente."
         )
         ttk.Label(container, text=note, style="Status.TLabel", wraplength=650).grid(
-            row=11, column=0, columnspan=3, sticky="w", pady=(8, 14)
+            row=12, column=0, columnspan=3, sticky="w", pady=(8, 14)
         )
 
         actions = ttk.Frame(container, style="App.TFrame")
-        actions.grid(row=12, column=0, columnspan=3, sticky="ew")
+        actions.grid(row=13, column=0, columnspan=3, sticky="ew")
         ttk.Button(actions, text="Abrir carpeta de salida", command=self._open_output_folder).pack(side=LEFT)
         ttk.Button(actions, text="Configurar API", command=self._show_api_settings).pack(side=LEFT, padx=(8, 0))
         ttk.Button(actions, text="Buscar actualizaciones", command=self._check_for_updates).pack(
@@ -1592,8 +1656,17 @@ class BatchImageGeneratorApp:
                 jobs = self._catalog_jobs(folder)
                 matched = sum(bool(job.metadata) for job in jobs)
                 report.insert(END, f"Productos: {len(jobs)} · Con ficha: {matched} · Sin ficha: {len(jobs) - matched}\n\n")
+                if self.logo_folder.get().strip():
+                    with_logo = sum(bool(job.logo_path) for job in jobs)
+                    report.insert(END, f"Logos: {with_logo} con logo · {len(jobs) - with_logo} sin logo\n")
+                    missing = sorted({job_brand(job) for job in jobs if not job.logo_path and job_brand(job)})
+                    if missing:
+                        report.insert(END, "Marcas sin archivo en la carpeta de logos: " + ", ".join(missing) + "\n")
+                    report.insert(END, "\n")
                 for job in jobs:
                     report.insert(END, f"{'OK' if job.metadata else 'SIN FICHA'} · {job.key}\n")
+                    if job.logo_source:
+                        report.insert(END, f"  LOGO: {job.logo_source}\n")
                     for key, value in job.metadata.items():
                         report.insert(END, f"  {key}: {value}\n")
             except Exception as exc:
@@ -1632,6 +1705,12 @@ class BatchImageGeneratorApp:
         )
         if selected:
             self.logo_file.set(selected)
+            self._clear_preview_state()
+
+    def _select_logo_folder(self) -> None:
+        selected = filedialog.askdirectory(title="Carpeta con los logos (nombre del archivo = MARCA)")
+        if selected:
+            self.logo_folder.set(selected)
             self._clear_preview_state()
 
     def _create_metadata_template(self) -> None:
@@ -1725,6 +1804,14 @@ class BatchImageGeneratorApp:
         for job in jobs:
             job.data_usage = self.data_usage.get()
             job.visible_fields = self.visible_fields.get()
+        logo_folder_text = self.logo_folder.get().strip()
+        logo_file_text = self.logo_file.get().strip()
+        assign_brand_logos(
+            jobs,
+            Path(logo_folder_text) if logo_folder_text else None,
+            Path(logo_file_text) if logo_file_text and Path(logo_file_text).is_file() else None,
+            self.logo_position.get(),
+        )
         return jobs
 
     def _change_folder_mode(self) -> None:

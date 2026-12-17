@@ -3,6 +3,7 @@ from __future__ import annotations
 import csv
 import re
 import textwrap
+import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -96,6 +97,9 @@ class ProductJob:
     output_key: str | None = None
     data_usage: str = "Según el prompt"
     visible_fields: str = ""
+    logo_path: Path | None = None
+    logo_source: str = ""
+    logo_position: str = ""
 
     original_path: Path = field(init=False)
     original_filename: str = field(init=False)
@@ -123,6 +127,7 @@ class ReportRow:
     size: str = ""
     estimated_cost_usd: float = 0.0
     elapsed_seconds: float = 0.0
+    logo: str = ""
 
 
 def discover_images(folder: Path, recursive: bool = False) -> list[Path]:
@@ -199,6 +204,109 @@ def build_product_jobs(
         jobs.append(ProductJob(key=references[0].stem if grouping == "Individual" else key, images=references, metadata=row))
     assign_output_keys(jobs)
     return jobs
+
+
+LOGO_FILE_PRIORITY = (".png", ".webp", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff")
+BRAND_COLUMNS = ("marca", "brand")
+
+
+def brand_logo_key(value: str) -> str:
+    """Normalize a MARCA value or logo file name so both can be compared safely.
+
+    The extension is optional, letters are compared without case or accents and
+    spaces, hyphens and underscores are ignored: "Fine Casa", "FINECASA.png" and
+    "finecasa" all point to the same file.
+    """
+    text = str(value or "").strip()
+    if Path(text).suffix.lower() in SUPPORTED_EXTENSIONS:
+        text = Path(text).stem
+    text = unicodedata.normalize("NFKD", text.casefold())
+    text = "".join(char for char in text if not unicodedata.combining(char))
+    return re.sub(r"[^0-9a-z&+]", "", text)
+
+
+def index_logo_folder(folder: Path) -> dict[str, Path]:
+    """Map every logo in the folder (and subfolders) to its normalized brand name."""
+    if not folder.is_dir():
+        raise ValueError(f"No se encontró la carpeta de logos: {folder}")
+    candidates = sorted(
+        (path for path in folder.rglob("*") if path.is_file() and path.suffix.lower() in SUPPORTED_EXTENSIONS),
+        key=lambda path: (len(path.relative_to(folder).parts), LOGO_FILE_PRIORITY.index(path.suffix.lower()),
+                          path.name.casefold()),
+    )
+    index: dict[str, Path] = {}
+    for path in candidates:
+        key = brand_logo_key(path.name)
+        if key and key not in index:
+            index[key] = path
+    return index
+
+
+def job_brand(job: ProductJob) -> str:
+    return metadata_value(job.metadata, *BRAND_COLUMNS)
+
+
+def assign_brand_logos(
+    jobs: list[ProductJob],
+    logo_folder: Path | None,
+    default_logo: Path | None = None,
+    position: str = "",
+) -> None:
+    """Attach the real logo file named in the MARCA column to every product.
+
+    Logos are never generated: when no file matches, the default logo (if any)
+    is used and otherwise the product stays without a logo and is reported.
+    """
+    index = index_logo_folder(logo_folder) if logo_folder else {}
+    for job in jobs:
+        job.logo_position = position
+        brand = job_brand(job)
+        match = index.get(brand_logo_key(brand)) if brand and index else None
+        if match:
+            job.logo_path, job.logo_source = match, f"MARCA '{brand}' → {match.name}"
+        elif default_logo:
+            reason = f"sin archivo para MARCA '{brand}'" if brand and logo_folder else (
+                "sin MARCA en la ficha" if logo_folder else "logo general")
+            job.logo_path, job.logo_source = default_logo, f"Logo general ({reason})"
+        else:
+            job.logo_path = None
+            if not logo_folder:
+                job.logo_source = ""
+            elif brand:
+                job.logo_source = f"SIN LOGO: no hay archivo para MARCA '{brand}'"
+            else:
+                job.logo_source = "SIN LOGO: el producto no tiene MARCA en la ficha"
+
+
+LOGO_ZONES = {
+    "Recuadro de marca (superior izquierda)": "la esquina superior izquierda",
+    "Superior izquierda": "la esquina superior izquierda",
+    "Superior derecha": "la esquina superior derecha",
+    "Inferior izquierda": "la esquina inferior izquierda",
+    "Inferior derecha": "la esquina inferior derecha",
+    "Centro": "el centro",
+}
+
+
+def logo_prompt_rule(job: ProductJob) -> str:
+    if not job.logo_path:
+        return ""
+    brand = job_brand(job)
+    zone = LOGO_ZONES.get(job.logo_position)
+    rule = (
+        "\n\nREGLA PRIORITARIA DE LOGOTIPO: el logotipo oficial"
+        + (f" de la marca {brand}" if brand else "")
+        + " se colocará después desde el archivo original, de forma exacta. "
+        "NO dibujes, escribas, recrees ni imites ningún logotipo, nombre de marca, eslogan, sello, "
+        "casa/ícono de marca ni marca de agua en la imagen. No escribas el nombre de la marca como título. "
+        "Esta regla sustituye cualquier instrucción contradictoria del prompt o de la ficha sobre la marca."
+    )
+    if zone:
+        rule += (
+            f" Deja {zone} completamente libre (aprox. 32% del ancho y 16% del alto), "
+            "con fondo limpio y sin texto, producto ni objetos importantes, reservada para el logotipo."
+        )
+    return rule
 
 
 def assign_output_keys(jobs: list[ProductJob]) -> None:
@@ -327,7 +435,7 @@ def _enrich_prompt(base_prompt: str, job: ProductJob, catalog_details: bool = Tr
 
 
 def enrich_prompt(base_prompt: str, job: ProductJob, catalog_details: bool = True) -> str:
-    return item_prompt(_enrich_prompt(base_prompt, job, catalog_details), job.item_code)
+    return item_prompt(_enrich_prompt(base_prompt, job, catalog_details) + logo_prompt_rule(job), job.item_code)
 
 
 def estimate_output_cost(model: str, quality: str, size: str, fallback: float) -> float:
@@ -403,9 +511,11 @@ def compose_infographic(ai_image_path: Path, output_path: Path, job: ProductJob)
         benefits = [f"{key.capitalize()}: {value}" for key, value in metadata.items()
                     if header(key) not in {"producto", "nombre", "name", "marca", "brand", "descripcion", "pie", "footer"}]
 
+    if job.logo_path:
+        brand = ""  # The real logo file is placed afterwards; never draw the brand as text.
     if brand:
         draw.text((46, 40), brand, font=_font(36, True), fill=red)
-    title_y = 92 if brand else 45
+    title_y = 92 if brand else (200 if job.logo_path else 45)
     title_end = _draw_wrapped(draw, name.upper(), (46, title_y, 390, 250), _font(50, True), navy, 4)
     if subtitle:
         _draw_wrapped(draw, subtitle, (46, title_end + 12, 390, 320), _font(24), gray, 4)
