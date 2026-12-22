@@ -1,8 +1,8 @@
 ﻿#define MyAppName "Visualia - Generador de Imágenes por Lote"
-#define MyAppVersion "1.5.1"
+#define MyAppVersion "1.5.2"
 #define MyAppPublisher "Nelson Sanchez Dillon"
 #define MyAppExeName "VISUALIA - Nelson Sanchez Dillon.exe"
-#define MyAppSourceDir "..\dist\1.5.1\VISUALIA 1.5.1"
+#define MyAppSourceDir "..\dist\1.5.2\VISUALIA 1.5.2"
 #define MyAppId "{{D9C71C62-54A4-48DE-B5C5-6357C5C9B4A2}"
 
 [Setup]
@@ -11,7 +11,7 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-VersionInfoVersion=1.5.1.0
+VersionInfoVersion=1.5.2.0
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription={#MyAppName}
 VersionInfoProductName={#MyAppName}
@@ -21,7 +21,7 @@ DisableProgramGroupPage=yes
 LicenseFile=LICENSE.txt
 InfoBeforeFile=README-INSTALLER.txt
 OutputDir=..\dist\installer
-OutputBaseFilename=Instalador_VISUALIA_1.5.1
+OutputBaseFilename=Instalador_VISUALIA_1.5.2
 SetupIconFile=..\assets\visualia.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName}
@@ -31,6 +31,8 @@ LZMAUseSeparateProcess=yes
 LZMANumBlockThreads=2
 WizardStyle=modern
 PrivilegesRequired=admin
+; Permite probar el instalador sin tocar la copia instalada: /CURRENTUSER /DIR=...
+PrivilegesRequiredOverridesAllowed=commandline
 DisableDirPage=no
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
@@ -114,6 +116,9 @@ end;
 function NextButtonClick(CurPageID: Integer): Boolean;
 begin
   Result := True;
+  { /PRUEBA=1 con /VERYSILENT: solo para verificar el instalador antes de publicarlo. }
+  if WizardSilent and (ExpandConstant('{param:PRUEBA|0}') = '1') then
+    Exit;
   if (CurPageID = PrivacyPage.ID) and not PrivacyAcknowledgement.Checked then
   begin
     MsgBox('Debes leer y aceptar el aviso de privacidad para continuar.', mbError, MB_OK);
