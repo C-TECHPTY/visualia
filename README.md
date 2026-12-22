@@ -3,6 +3,11 @@
 Aplicación de escritorio para Windows que edita imágenes con OpenAI, trabaja por lotes y puede crear
 infografías comerciales con texto exacto agregado localmente.
 
+## Novedades 1.5.1
+
+El lector reconoce etiquetas sin la palabra ITEM (`AP-300-003` sobre el código de barras) y códigos con prefijo
+(`ITEM NO: AP-301-003`), además de los formatos anteriores.
+
 ## Novedades 1.5.0: preparar fotos por ITEM
 
 **Preparar fotos por ITEM** integra el programa FotosPorItem: lee las etiquetas en el equipo (sin OpenAI ni costo),
@@ -195,7 +200,7 @@ calidad, tamaño, coste estimado y duración. Los errores individuales no detien
 .\build_exe.bat
 ```
 
-Para esta versión el ejecutable queda en `dist\1.5.0`. El script no copia `.env`; configura la clave
+Para esta versión el ejecutable queda en `dist\1.5.1`. El script no copia `.env`; configura la clave
 desde la aplicación.
 
 ## Crear instalador profesional de Windows
@@ -207,7 +212,7 @@ acceso directo opcional, menú Inicio y desinstalador.
 .\crear_instalador.bat
 ```
 
-El resultado queda en `dist\installer\Instalador_VISUALIA_1.5.0.exe`. La configuración privada y la clave API
+El resultado queda en `dist\installer\Instalador_VISUALIA_1.5.1.exe`. La configuración privada y la clave API
 se guardan en `%LOCALAPPDATA%\Visualia\.env`; no se incluyen en el instalador y se conservan al actualizar.
 
 ## Pruebas

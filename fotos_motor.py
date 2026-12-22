@@ -8,12 +8,19 @@ from PIL import Image, ImageOps
 EXTS = (".jpg", ".jpeg", ".png")
 CARPETAS = ("1_ORIGINALES", "2_POR_ITEM", "3_UNIDAS")
 
-# "ITEM NO: 100-9729", "Item #100-9721", "ITEMNO:465733", "TEMNO:465728" (OCR pierde la I)
-RE_ITEM = re.compile(r"I?TEM\s*(?:N[O0]\.?|#|NUM(?:ERO)?)?\s*[:#.]?\s*([A-Z]{0,3}\d[A-Z0-9]*(?:-[A-Z0-9]+){0,2})", re.I)
+# "ITEM NO: 100-9729", "Item #100-9721", "ITEMNO:465733", "TEMNO:465728" (OCR pierde la I), "ITEM NO: AP-301-003"
+RE_ITEM = re.compile(r"I?TEM\s*(?:N[O0]\.?|#|NUM(?:ERO)?)?\s*[:#.]?\s*"
+                     r"((?:(?!N[O0]-)[A-Z]{1,3}-)?[A-Z]{0,3}\d[A-Z0-9]*(?:-[A-Z0-9]+){0,2})", re.I)
 COLORES = (r"NAVY\s*BLUE|BLACK|WHITE|GREY|GRAY|BEIGE|BROWN|BURGUNDY|TAUPE|BLUSH|ROSE|IVORY|SILVER"
            r"|GOLD|CHARCOAL|CREAM|NAVY|RED|BLUE|GREEN|PINK|PURPLE|YELLOW|ORANGE")
 # codigos de las tarjetas colgantes, ej. DX191-1, DX147-7
 RE_CODIGO = re.compile(r"(?<![A-Z0-9])([A-Z]{2}\d{3}-\d{1,2})(?![0-9])")
+# etiquetas sin la palabra ITEM: codigo solo en su linea, ej. AP-300-003
+RE_SOLO = re.compile(r"(?!(?:TEL|FAX|LOT|ISO|EXP|MFG|REF)-)([A-Z]{1,3}-\d{3}-\d{3,4})(" + COLORES + r")?")
+# cualquier codigo con guion, valido solo si esta junto al numero del codigo de barras
+RE_JUNTO = re.compile(r"(?!(?:TEL|FAX|LOT|LOTE|ISO|EXP|MFG|EN|ASTM|SIZE)-)(?=(?:\D*\d){3})[A-Z0-9]{2,8}(?:-[A-Z0-9]{1,8}){1,3}(?<!\dCM)(?<!\dMM)(?<!\dKG)(?<!\dML)(?<!\dOZ)(?<!\dPCS)")
+RE_FECHA_TEL = re.compile(r"\d{4}-\d{1,2}-\d{1,2}|\d{1,2}-\d{1,2}-\d{2,4}|\d{3}-\d{3}-\d{4}|\d{3,4}-\d{4}-\d+")
+RE_BARRAS = re.compile(r"\d{11,14}")
 # numero de item suelto cuando el OCR lo separo de la palabra ITEM: 100-9729 o 465729
 RE_NUMERO = re.compile(r"(?<![\d-])(\d{3}-\d{4}|\d{6})(?![\d-])")
 # senales de que la foto es de una etiqueta aunque no se lea el item
@@ -75,11 +82,40 @@ def buscar_item(lineas):
     m = RE_CODIGO.search(t.upper())
     if m:
         return m.group(1)
+    solo = _codigo_solo(lineas)
+    if solo:
+        return solo
     if re.search(r"I?TEM\s*N|item|rodeo|collection", t, re.I):
         m = RE_NUMERO.search(t)
         if m:
             return m.group(1)
     return ""
+
+
+def _codigo_solo(lineas):
+    """Etiquetas que muestran el codigo sin la palabra ITEM, normalmente encima del codigo de barras."""
+    centro = lambda b: np.mean(np.asarray(b, dtype=float).reshape(-1, 2), axis=0)
+    codigos, barras = [], []
+    for caja, texto, *_ in lineas:
+        texto = re.sub(r"[\u2010-\u2015\u2212]", "-", re.sub(r"\s+", "", texto.upper()))
+        if RE_BARRAS.fullmatch(texto):
+            barras.append(caja)
+        elif not RE_FECHA_TEL.fullmatch(texto):
+            codigos.append((caja, texto))
+    cercanos = []
+    for barra in barras:
+        if len(barra) < 4:
+            continue
+        ancho = max(np.linalg.norm(np.subtract(barra[i], barra[i + 1])) for i in range(3))
+        for caja, texto in codigos:
+            if len(caja) == 4 and RE_JUNTO.fullmatch(texto):
+                distancia = np.linalg.norm(centro(caja) - centro(barra))
+                if distancia <= ancho * 1.1:   # vale tambien con la etiqueta girada
+                    cercanos.append((distancia / ancho, texto))
+    if cercanos:
+        return _con_color(min(cercanos)[1], "")
+    hallados = {_con_color(texto, "") for _, texto in codigos if RE_SOLO.fullmatch(texto)}
+    return hallados.pop() if len(hallados) == 1 else ""   # si hay varios distintos no se adivina
 
 
 def _con_color(item, resto):
@@ -134,7 +170,12 @@ def agrupar(filas, etiqueta_primero):
     while i < n:
         if filas[i]["tipo"] == "ETIQUETA":
             bloque = []
+            leido = ""
             while i < n and filas[i]["tipo"] == "ETIQUETA":
+                nuevo = filas[i].get("leido", "")
+                if leido and nuevo and nuevo != leido:
+                    break   # otro ITEM: es otro producto, no la misma etiqueta repetida
+                leido = leido or nuevo
                 bloque.append(filas[i])
                 i += 1
             if etiqueta_primero:

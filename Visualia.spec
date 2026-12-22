@@ -3,7 +3,7 @@
 from pathlib import Path
 from PyInstaller.utils.hooks import collect_all, collect_dynamic_libs
 
-VERSION = "1.5.0"
+VERSION = "1.5.1"
 MODEL = Path("modelos/u2net.onnx")
 if not MODEL.is_file():
     raise SystemExit("Falta modelos\\u2net.onnx (168 MB). No esta en git: copialo de una instalacion de Visualia "

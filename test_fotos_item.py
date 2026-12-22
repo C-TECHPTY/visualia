@@ -80,10 +80,38 @@ class PhotoItemTests(unittest.TestCase):
         line = lambda text: [[[], text, 1.0]]
         self.assertEqual(motor.buscar_item(line("ITEM NO: 100-9729")), "100-9729")
         self.assertEqual(motor.buscar_item(line("Item No.:173-029 TAUPE")), "173-029-TAUPE")
+        self.assertEqual(motor.buscar_item(line("ITEMNO:AP-301-003")), "AP-301-003")
+        self.assertEqual(motor.buscar_item(line("ITEM NO: L26-BD030T")), "L26-BD030T")
+        self.assertEqual(motor.buscar_item(line("ITEM NO-123")), "")
         rows = [{"archivo": str(i), "tipo": t, "leido": r} for i, (t, r) in enumerate(
             (("FOTO", ""), ("ETIQUETA", "A1"), ("FOTO", ""), ("FOTO", ""), ("ETIQUETA", "B2")))]
         motor.agrupar(rows, False)
         self.assertEqual([r["item"] for r in rows], ["A1", "A1", "B2", "B2", "B2"])
+
+    def test_consecutive_labels_with_different_items_are_different_products(self):
+        def items(first, *photos):
+            rows = [{"archivo": str(i), "tipo": t, "leido": r} for i, (t, r) in enumerate(photos)]
+            motor.agrupar(rows, first)
+            return [r["item"] for r in rows]
+        label = lambda code: ("ETIQUETA", code)
+        photo_row = ("FOTO", "")
+        self.assertEqual(items(False, photo_row, label("A1"), label(""), label("A1"), label("B2")),
+                         ["A1"] * 4 + ["B2"])
+        self.assertEqual(items(True, label("A1"), label("B2"), photo_row), ["A1", "B2", "B2"])
+
+    def test_code_without_item_word(self):
+        box = lambda x, y, w=300: [[x, y], [x + w, y], [x + w, y + 30], [x, y + 30]]
+        bars = [box(870, 886), "453131000839", 1.0]
+        read = lambda *extra: motor.buscar_item([*extra, bars, [box(735, 1287), "RODEODEPOTSA", 1.0]])
+        self.assertEqual(read([box(897, 695), "AP-300-003", 1.0]), "AP-300-003")
+        self.assertEqual(read([box(897, 695), "AP \u2013 300-003", 1.0]), "AP-300-003")
+        self.assertEqual(read([box(897, 695), "173-029 TAUPE", 1.0]), "173-029-TAUPE")
+        self.assertEqual(read([box(897, 695), "L26-BD030T", 1.0]), "L26-BD030T")
+        self.assertEqual(motor.buscar_item([[box(0, 0), "AP-300-003", 1.0]]), "AP-300-003")
+        for text in ("2025-10-03", "507-430-1234", "EN-71-3", "Designed in USA", "35-30 cm", "LOT-2025"):
+            with self.subTest(text=text):
+                self.assertEqual(read([box(897, 695), text, 1.0]), "")
+        self.assertEqual(read([box(9000, 9000), "XK9-4410B", 1.0]), "")  # far from the barcode
 
 
 if __name__ == "__main__":
