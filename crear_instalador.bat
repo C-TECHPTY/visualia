@@ -11,7 +11,7 @@ if not exist "%ISCC%" (
     exit /b 1
 )
 
-if not exist "dist\1.4.6\VISUALIA 1.4.6 - Nelson Sanchez Dillon.exe" (
+if not exist "dist\1.5.0\VISUALIA 1.5.0\VISUALIA - Nelson Sanchez Dillon.exe" (
     echo Primero se debe generar el EXE de Visualia.
     exit /b 1
 )

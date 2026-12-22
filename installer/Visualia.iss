@@ -1,8 +1,8 @@
-#define MyAppName "Visualia - Generador de Imágenes por Lote"
-#define MyAppVersion "1.4.6"
+﻿#define MyAppName "Visualia - Generador de Imágenes por Lote"
+#define MyAppVersion "1.5.0"
 #define MyAppPublisher "Nelson Sanchez Dillon"
 #define MyAppExeName "VISUALIA - Nelson Sanchez Dillon.exe"
-#define MyAppExeSource "..\dist\1.4.6\VISUALIA 1.4.6 - Nelson Sanchez Dillon.exe"
+#define MyAppSourceDir "..\dist\1.5.0\VISUALIA 1.5.0"
 #define MyAppId "{{D9C71C62-54A4-48DE-B5C5-6357C5C9B4A2}"
 
 [Setup]
@@ -11,7 +11,7 @@ AppName={#MyAppName}
 AppVersion={#MyAppVersion}
 AppVerName={#MyAppName} {#MyAppVersion}
 AppPublisher={#MyAppPublisher}
-VersionInfoVersion=1.4.6.0
+VersionInfoVersion=1.5.0.0
 VersionInfoCompany={#MyAppPublisher}
 VersionInfoDescription={#MyAppName}
 VersionInfoProductName={#MyAppName}
@@ -21,12 +21,14 @@ DisableProgramGroupPage=yes
 LicenseFile=LICENSE.txt
 InfoBeforeFile=README-INSTALLER.txt
 OutputDir=..\dist\installer
-OutputBaseFilename=Instalador_VISUALIA_1.4.6
+OutputBaseFilename=Instalador_VISUALIA_1.5.0
 SetupIconFile=..\assets\visualia.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 UninstallDisplayName={#MyAppName}
 Compression=lzma2/ultra64
 SolidCompression=yes
+LZMAUseSeparateProcess=yes
+LZMANumBlockThreads=2
 WizardStyle=modern
 PrivilegesRequired=admin
 DisableDirPage=no
@@ -48,8 +50,12 @@ Name: "spanish"; MessagesFile: "compiler:Languages\Spanish.isl"
 [Tasks]
 Name: "desktopicon"; Description: "Crear un acceso directo en el escritorio"; GroupDescription: "Accesos directos adicionales:"; Flags: unchecked
 
+[InstallDelete]
+; Evita mezclar componentes internos de una version anterior.
+Type: filesandordirs; Name: "{app}\_internal"
+
 [Files]
-Source: "{#MyAppExeSource}"; DestDir: "{app}"; DestName: "{#MyAppExeName}"; Flags: ignoreversion
+Source: "{#MyAppSourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "..\.env.example"; DestDir: "{app}"; DestName: ".env.example"; Flags: ignoreversion
 Source: "README-INSTALLER.txt"; DestDir: "{app}"; DestName: "LEEME.txt"; Flags: ignoreversion
 Source: "LICENSE.txt"; DestDir: "{app}"; DestName: "LICENCIA.txt"; Flags: ignoreversion

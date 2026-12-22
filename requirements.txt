@@ -4,3 +4,7 @@ Pillow>=10.4.0
 openpyxl>=3.1.5
 pyinstaller>=6.9.0
 reportlab>=4.2.0
+numpy==2.2.6
+opencv-python==4.12.0.88
+onnxruntime==1.32.0
+rapidocr-onnxruntime==1.4.4

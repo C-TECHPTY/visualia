@@ -10,6 +10,7 @@ import tempfile
 import threading
 import time
 import urllib.request
+import webbrowser
 from contextlib import ExitStack
 from pathlib import Path
 from tkinter import (
@@ -33,6 +34,8 @@ from tkinter import ttk
 
 from dotenv import load_dotenv, set_key
 from openai import OpenAI
+from product_sources import load_product_source
+from usage_tracker import PRICES_CHECKED, UsageLedger, UsageRecord, record_from_response, summarize
 from PIL import Image, ImageDraw, ImageFilter, ImageOps, ImageStat, ImageTk
 
 from prompt_library import load_prompts, save_prompts
@@ -53,6 +56,7 @@ from catalog_core import (
     item_prompt,
     opaque_rgb,
     GROUPING_OPTIONS,
+    ITEM_PHOTOS_GROUPING,
     OUTPUT_STYLE_OPTIONS,
     OUTPUT_FORMAT_OPTIONS,
     PROMPT_PRESETS,
@@ -76,7 +80,7 @@ from catalog_core import (
 APP_NAME = "Generador de Imágenes por Lote"
 BRAND_NAME = "VISUALIA"
 APP_AUTHOR = "Creado por NELSON SANCHEZ DILLON"
-APP_VERSION = "1.4.6"
+APP_VERSION = "1.5.0"
 GITHUB_REPOSITORY = "C-TECHPTY/visualia"
 LATEST_RELEASE_API = f"https://api.github.com/repos/{GITHUB_REPOSITORY}/releases/latest"
 API_SIZES = ("1024x1024", "1536x1024", "1024x1536")
@@ -135,6 +139,8 @@ def user_data_folder() -> Path:
 
 
 ENV_PATH = user_data_folder() / ".env"
+USAGE_PATH = user_data_folder() / "consumo.jsonl"
+OPENAI_USAGE_URL = "https://platform.openai.com/usage"
 LEGACY_ENV_PATH = application_folder() / ".env"
 
 
@@ -462,10 +468,13 @@ def generate_edited_image(
     temp_dir: Path,
     quality: str = "auto",
     progress_queue: queue.Queue | None = None,
+    usage_records: list[UsageRecord] | None = None,
+    item_code: str | None = None,
 ) -> bytes:
     """Send one image to the OpenAI Image API and return generated image bytes."""
     source_paths = source_path if isinstance(source_path, list) else [source_path]
-    prompt = item_prompt(prompt, source_paths[0].stem)
+    item_code = item_code or source_paths[0].stem
+    prompt = item_prompt(prompt, item_code)
     api_image_paths = [prepare_image_for_api(path, temp_dir, index) for index, path in enumerate(source_paths)]
     if progress_queue is not None:
         for original, temporary in zip(source_paths, api_image_paths):
@@ -491,10 +500,27 @@ def generate_edited_image(
             output_format="png",
         )
 
+    # Register the charge first: OpenAI bills the request even if a later local step fails.
+    usage = record_from_response(result, item_code, model, quality, size)
+    if usage_records is not None:
+        usage_records.append(usage)
+    if progress_queue is not None:
+        progress_queue.put(("usage", usage))
+
     encoded_image = result.data[0].b64_json
     if not encoded_image:
         raise RuntimeError("La API no devolvio una imagen en base64.")
     return base64.b64decode(encoded_image)
+
+
+def report_usage(records: list[UsageRecord]) -> dict:
+    """Real consumption of one product, including paid attempts that were retried."""
+    totals = summarize(records)
+    return {
+        "real_cost_usd": totals["cost"] if records and not totals["unpriced"] else None,
+        "input_tokens": totals["input"],
+        "output_tokens": totals["output"],
+    }
 
 
 def process_catalog_jobs(
@@ -560,6 +586,7 @@ def process_catalog_jobs(
             )
             started = time.monotonic()
             last_error: Exception | None = None
+            job_usage: list[UsageRecord] = []
 
             for attempt in range(retry_count + 1):
                 try:
@@ -568,7 +595,8 @@ def process_catalog_jobs(
                         image_bytes = make_demo_image_bytes(job.primary_image, size)
                     else:
                         image_bytes = generate_edited_image(
-                            client, model, job.images, job_prompt, size, temp_dir, quality, progress_queue
+                            client, model, job.images, job_prompt, size, temp_dir, quality, progress_queue, job_usage,
+                            item_code=job.item_code,
                         )
 
                     if output_style == "Infografia con texto exacto":
@@ -606,6 +634,7 @@ def process_catalog_jobs(
                             unit_cost,
                             elapsed,
                             job.logo_source or (str(job_logo) if job_logo else ""),
+                            **report_usage(job_usage),
                         )
                     )
                     progress_queue.put(
@@ -640,6 +669,7 @@ def process_catalog_jobs(
                         size,
                         0.0,
                         time.monotonic() - started,
+                        **report_usage(job_usage),
                     )
                 )
                 progress_queue.put(("cancelled", index - 1, len(jobs)))
@@ -660,6 +690,7 @@ def process_catalog_jobs(
                         size,
                         0.0,
                         time.monotonic() - started,
+                        **report_usage(job_usage),
                     )
                 )
                 progress_queue.put(("error", error_message))
@@ -706,7 +737,9 @@ def process_images(
                 if demo_mode:
                     image_bytes = make_demo_image_bytes(image_path, size)
                 else:
-                    image_bytes = generate_edited_image(client, model, image_path, prompt, size, temp_dir)
+                    image_bytes = generate_edited_image(
+                        client, model, image_path, prompt, size, temp_dir, progress_queue=progress_queue
+                    )
                 output_path = choose_output_path(output_folder, image_path.stem, True)
                 save_final_image(image_bytes, output_path, make_1080)
                 progress_queue.put(("success", image_path.name, output_path.name, image_path, output_path))
@@ -799,7 +832,8 @@ def generate_preview(
                 else prompt
             )
             image_bytes = generate_edited_image(
-                client, model, reference_images, effective_prompt, size, Path(temp_name), quality, progress_queue
+                client, model, reference_images, effective_prompt, size, Path(temp_name), quality, progress_queue,
+                item_code=job.item_code if job else None,
             )
         if output_style == "Infografia con texto exacto" and job:
             base_path = Path(temp_name) / "preview_base.png"
@@ -881,6 +915,10 @@ class BatchImageGeneratorApp:
         self.counter_text = StringVar(value="Imagenes: 0 | Costo estimado del lote: $0.00 | Vista previa estimada: $0.00")
         self.budget_text = StringVar(value="Presupuesto local: no configurado")
 
+        self.usage_text = StringVar()
+        self.photo_sorter: Toplevel | None = None
+        self.photo_reducer: Toplevel | None = None
+        self.usage_ledger = UsageLedger(USAGE_PATH)
         self.estimated_cost = load_settings()[2]
         self.budget_enabled, self.budget_loaded, self.budget_remaining = load_budget()
         self.preview_source_path: Path | None = None
@@ -952,17 +990,22 @@ class BatchImageGeneratorApp:
         ttk.Label(folder_card, text="Al activarlo: una salida por imagen; salida automatica en cada carpeta.",
                   style="Muted.TLabel").pack(anchor="w")
 
+        photo_tools = ttk.Frame(folder_card, style="Plain.TFrame")
+        photo_tools.pack(anchor="w", pady=(10, 0))
+        ttk.Button(photo_tools, text="Preparar fotos por ITEM (leer etiquetas)",
+                   command=self._show_photo_sorter).pack(side=LEFT)
+        ttk.Button(photo_tools, text="Reducir tamaño de fotos",
+                   command=self._show_photo_reducer).pack(side=LEFT, padx=(8, 0))
+
         stats_card = ttk.Frame(top_grid, padding=16, style="Card.TFrame")
         stats_card.pack(side=RIGHT, fill=BOTH)
         ttk.Label(stats_card, textvariable=self.counter_text, style="Counter.TLabel").pack(anchor="w")
         ttk.Label(stats_card, textvariable=self.budget_text, style="Budget.TLabel").pack(anchor="w", pady=(7, 0))
-        ttk.Button(stats_card, text="Ajustar saldo", command=self._show_budget_settings).pack(anchor="w", pady=(8, 0))
-        ttk.Label(
-            stats_card,
-            text="El costo es aproximado. El cobro real aparece en el panel de uso de OpenAI.",
-            style="Muted.TLabel",
-            wraplength=280,
-        ).pack(anchor="w", pady=(8, 0))
+        ttk.Label(stats_card, textvariable=self.usage_text, style="Counter.TLabel").pack(anchor="w", pady=(7, 0))
+        stats_buttons = ttk.Frame(stats_card, style="Card.TFrame")
+        stats_buttons.pack(anchor="w", pady=(8, 0))
+        ttk.Button(stats_buttons, text="Ver consumo real", command=self._show_usage).pack(side=LEFT)
+        ttk.Button(stats_buttons, text="Ajustar saldo", command=self._show_budget_settings).pack(side=LEFT, padx=(8, 0))
 
         prompt_card = ttk.Frame(main, padding=16, style="Card.TFrame")
         prompt_card.pack(fill=BOTH, expand=True, pady=(16, 0))
@@ -1121,6 +1164,7 @@ class BatchImageGeneratorApp:
         style.configure("Hero.TFrame", background="#ffffff")
         style.configure("Hero.TLabel", background="#ffffff")
         style.configure("Card.TFrame", background=self.colors["panel"], relief="solid", borderwidth=1)
+        style.configure("Plain.TFrame", background=self.colors["panel"])
         style.configure("LogCard.TFrame", background=self.colors["log"], relief="solid", borderwidth=1)
         style.configure(
             "HeroTitle.TLabel",
@@ -1353,12 +1397,12 @@ class BatchImageGeneratorApp:
         window.configure(bg=self.colors["bg"])
         container = ttk.Frame(window, padding=22, style="App.TFrame")
         container.pack(fill=BOTH, expand=True)
-        ttk.Label(container, text="Control estimado de saldo", style="LogTitle.TLabel").pack(anchor="w")
+        ttk.Label(container, text="Control de saldo", style="LogTitle.TLabel").pack(anchor="w")
         ttk.Label(
             container,
             text=("Escribe cuánto cargaste originalmente y cuánto muestra actualmente OpenAI. Desde el saldo "
-                  "actual Visualia descontará el costo estimado de las nuevas imágenes. "
-                  "Los valores son estimaciones locales, no están sincronizados con OpenAI."),
+                  "actual Visualia descontará el costo real de cada imagen, según los tokens que informa OpenAI. "
+                  "No incluye lo que gastes con la misma cuenta fuera de Visualia."),
             style="Status.TLabel",
             wraplength=470,
         ).pack(anchor="w", pady=(10, 16))
@@ -1408,12 +1452,74 @@ class BatchImageGeneratorApp:
         self._update_counter()
         window.destroy()
 
-    def _charge_estimated_generation(self) -> None:
-        if self.demo_mode.get() or not self.budget_enabled:
-            return
-        self.budget_remaining = max(0.0, self.budget_remaining - self._current_unit_cost())
-        save_budget(True, self.budget_loaded, self.budget_remaining)
+    def _register_usage(self, usage: UsageRecord) -> None:
+        """Save the real consumption of one paid request and discount it from the local balance."""
+        charge = usage.cost_usd if usage.cost_usd is not None else self._current_unit_cost()
+        try:
+            self.usage_ledger.add(usage)
+        except OSError as exc:
+            self._append_log(f"AVISO: no se pudo guardar el historial de consumo: {exc}")
+        tokens = f"{usage.input_tokens:,} tokens de entrada + {usage.output_tokens:,} de salida"
+        if usage.cost_usd is not None:
+            self._append_log(f"CONSUMO REAL: {usage.item} | {tokens} | ${usage.cost_usd:.4f} USD")
+        else:
+            self._append_log(f"CONSUMO: {usage.item} | {tokens} | sin precio exacto para {usage.model}")
+        if self.budget_enabled:
+            self.budget_remaining = max(0.0, self.budget_remaining - charge)
+            save_budget(True, self.budget_loaded, self.budget_remaining)
         self._update_counter()
+
+    def _show_usage(self) -> None:
+        window = Toplevel(self.root)
+        window.title("Consumo real de OpenAI")
+        window.geometry("900x560")
+        window.minsize(760, 420)
+        window.configure(bg=self.colors["bg"])
+        container = ttk.Frame(window, padding=18, style="App.TFrame")
+        container.pack(fill=BOTH, expand=True)
+        ttk.Label(container, text="Consumo real de Visualia", style="LogTitle.TLabel").pack(anchor="w")
+        lines = []
+        for label, totals in zip(("Hoy", "Este mes", "Total registrado"), self.usage_ledger.periods().values()):
+            line = (f"{label}: ${totals['cost']:.4f} USD · {totals['images']} imagen(es) · "
+                    f"{totals['input']:,} tokens de entrada · {totals['output']:,} de salida")
+            if totals["unpriced"]:
+                line += f" · {totals['unpriced']} sin precio"
+            lines.append(line)
+        ttk.Label(container, text="\n".join(lines), style="Status.TLabel").pack(anchor="w", pady=(8, 10))
+
+        # Reserve the footer before the table so it stays visible in small windows.
+        footer = ttk.Frame(container, style="App.TFrame")
+        footer.pack(side="bottom", fill=X, pady=(10, 0))
+        ttk.Button(footer, text="Abrir uso en OpenAI", command=lambda: webbrowser.open(OPENAI_USAGE_URL)).pack(side=LEFT)
+        ttk.Button(footer, text="Cerrar", command=window.destroy).pack(side=RIGHT)
+        ttk.Label(
+            container,
+            text=("Tokens informados por OpenAI en cada imagen × precio oficial "
+                  f"(revisado el {PRICES_CHECKED}). Los días se cuentan en hora UTC. "
+                  "Solo incluye lo generado desde este equipo con la versión 1.4.7 o posterior; "
+                  "impuestos, créditos y otros programas de la misma cuenta se ven en la web de OpenAI."),
+            style="Status.TLabel", wraplength=850,
+        ).pack(side="bottom", anchor="w", pady=(10, 0))
+
+        table_frame = ttk.Frame(container, style="App.TFrame")
+        table_frame.pack(fill=BOTH, expand=True)
+        columns = (("fecha", "Fecha local", 130), ("item", "ITEM", 150), ("modelo", "Modelo", 190),
+                   ("calidad", "Calidad", 65), ("entrada", "Entrada", 75), ("salida", "Salida", 75),
+                   ("costo", "Costo USD", 85))
+        table = ttk.Treeview(table_frame, columns=[column[0] for column in columns], show="headings")
+        for name, title, width in columns:
+            table.heading(name, text=title)
+            table.column(name, width=width, anchor="e" if name in {"entrada", "salida", "costo"} else "w")
+        scrollbar = ttk.Scrollbar(table_frame, orient="vertical", command=table.yview)
+        table.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side=RIGHT, fill=Y)
+        table.pack(side=LEFT, fill=BOTH, expand=True)
+        for record in reversed(self.usage_ledger.records[-500:]):
+            table.insert("", END, values=(
+                record.when.astimezone().strftime("%d/%m/%Y %H:%M"), record.item, record.model, record.quality,
+                f"{record.input_tokens:,}", f"{record.output_tokens:,}",
+                "sin precio" if record.cost_usd is None else f"${record.cost_usd:.4f}",
+            ))
 
     def _fetch_update_safely(self, silent: bool) -> None:
         try:
@@ -1790,7 +1896,57 @@ class BatchImageGeneratorApp:
         )
         container.columnconfigure(1, weight=1)
 
-    def _catalog_jobs(self, input_folder: Path) -> list[ProductJob]:
+    def _show_photo_sorter(self) -> None:
+        if self.photo_sorter is not None and self.photo_sorter.winfo_exists():
+            self.photo_sorter.deiconify()
+            self.photo_sorter.lift()
+            return
+        try:
+            # Heavy image libraries load only when this window is needed.
+            from fotos_ui import VentanaFotos
+        except Exception as exc:
+            messagebox.showerror(APP_NAME, f"No se pudo abrir la preparación de fotos:\n{exc}")
+            return
+        self.photo_sorter = VentanaFotos(self.root, self._known_items, self._use_sorted_photos)
+
+    def _show_photo_reducer(self) -> None:
+        if self.photo_reducer is not None and self.photo_reducer.winfo_exists():
+            self.photo_reducer.deiconify()
+            self.photo_reducer.lift()
+            return
+        from reducir_ui import VentanaReducir
+
+        self.photo_reducer = VentanaReducir(
+            self.root,
+            {"Carpeta de entrada": lambda: self.input_folder.get().strip(),
+             "Resultados generados": lambda: self.output_folder.get().strip()},
+            self._use_reduced_photos,
+        )
+
+    def _use_reduced_photos(self, folder: Path) -> None:
+        self.input_folder.set(str(folder))
+        self._clear_preview_state()
+        self._update_counter()
+        self.root.lift()
+        self.status.set(f"Fotos reducidas cargadas: {self._image_count()} producto(s).")
+
+    def _known_items(self) -> set[str] | None:
+        """ITEM keys in the configured source; None when there is nothing to compare with."""
+        path, options = self._metadata_source()
+        return set(load_product_source(path, **options)) if path else None
+
+    def _use_sorted_photos(self, folder: str, separate_photos: bool, result_folder: str) -> None:
+        self.edit_in_place.set(False)
+        self.input_folder.set(str(Path(folder)))
+        self.grouping.set(ITEM_PHOTOS_GROUPING if separate_photos else "Individual")
+        if not self.output_folder.get().strip():
+            self.output_folder.set(str(Path(result_folder) / "4_VISUALIA"))
+        self._clear_preview_state()
+        self._update_counter()
+        self.root.lift()
+        self.status.set(f"Fotos listas: {self._image_count()} producto(s) por ITEM. Revisa el prompt y genera la vista previa.")
+
+    def _metadata_source(self) -> tuple[Path | None, dict]:
         metadata_path = Path(self.metadata_file.get().strip()) if self.metadata_file.get().strip() else None
         try:
             header_row = int(self.metadata_header.get().strip() or "0")
@@ -1798,10 +1954,14 @@ class BatchImageGeneratorApp:
             raise ValueError("La fila de encabezados debe ser un número entero; deja vacío para detección automática.")
         if header_row < 0:
             raise ValueError("La fila de encabezados no puede ser negativa.")
+        return metadata_path, {"sheet_name": self.metadata_sheet.get().strip(),
+                               "key_column": self.metadata_column.get().strip(),
+                               "header_row": header_row}
+
+    def _catalog_jobs(self, input_folder: Path) -> list[ProductJob]:
+        metadata_path, metadata_options = self._metadata_source()
         jobs = build_product_jobs(input_folder, self.grouping.get(), metadata_path, self.edit_in_place.get(),
-                                  metadata_options={"sheet_name": self.metadata_sheet.get().strip(),
-                                                    "key_column": self.metadata_column.get().strip(),
-                                                    "header_row": header_row})
+                                  metadata_options=metadata_options)
         for job in jobs:
             job.data_usage = self.data_usage.get()
             job.visible_fields = self.visible_fields.get()
@@ -2131,6 +2291,8 @@ class BatchImageGeneratorApp:
             self.status.set("No se pudo generar el catálogo PDF.")
             self._append_log(f"ERROR CATÁLOGO: {event[1]}")
             messagebox.showerror(APP_NAME, f"No se pudo generar el catálogo:\n{event[1]}")
+        elif event_type == "usage":
+            self._register_usage(event[1])
         elif event_type == "log":
             self._append_log(event[1])
         elif event_type == "preview_start":
@@ -2144,7 +2306,6 @@ class BatchImageGeneratorApp:
             self.progress.configure(value=1)
             self.status.set("Vista previa generada. Revisa la imagen antes de continuar.")
             self._append_log(f"PREVIEW: {self.preview_source_path.name} -> {self.preview_generated_path.name}")
-            self._charge_estimated_generation()
             self._set_working_state(False)
             self._show_preview_window()
         elif event_type == "start":
@@ -2165,7 +2326,6 @@ class BatchImageGeneratorApp:
                 self._append_log(f"AVISO EXCEL: {event[1]} no tiene una fila coincidente; se usará solo la imagen.")
         elif event_type == "success":
             self._append_log(f"OK: {event[1]} -> {event[2]}")
-            self._charge_estimated_generation()
             if len(event) > 4:
                 self._update_batch_viewer(event[3], event[4])
         elif event_type == "error":
@@ -2722,11 +2882,11 @@ class BatchImageGeneratorApp:
         if self.demo_mode.get():
             return 0.0
         model = MODEL_API_VALUES[self.image_model.get()]
-        return estimate_output_cost(
-            model,
-            QUALITY_API_VALUES[self.quality.get()],
-            self.size.get(),
-            self.estimated_cost,
+        quality, size = QUALITY_API_VALUES[self.quality.get()], self.size.get()
+        # Once there is real history for this setup, it predicts better than the fixed table.
+        real_average = self.usage_ledger.average_cost(model, quality, size)
+        return real_average if real_average is not None else estimate_output_cost(
+            model, quality, size, self.estimated_cost
         )
 
     def _update_counter(self) -> None:
@@ -2738,18 +2898,23 @@ class BatchImageGeneratorApp:
             f"Disponibles: {count} | A generar: {selected_count}\n"
             f"Costo estimado del lote: ${estimated_total:.3f} | Vista previa estimada: ${unit_cost:.3f}"
         )
+        periods = self.usage_ledger.periods()
+        usage_line = (f"CONSUMO REAL  Hoy: ${periods['today']['cost']:.3f} | Mes: ${periods['month']['cost']:.3f}\n"
+                      f"Total registrado: ${periods['total']['cost']:.3f} en {periods['total']['images']} imagen(es)")
+        if periods["total"]["unpriced"]:
+            usage_line += f"\n({periods['total']['unpriced']} sin precio exacto, no sumadas)"
+        self.usage_text.set(usage_line)
         if self.budget_enabled:
             affordable = int((self.budget_remaining + 1e-9) / unit_cost) if unit_cost > 0 else selected_count
             projected = max(0.0, self.budget_remaining - estimated_total)
             spent = max(0.0, self.budget_loaded - self.budget_remaining)
             self.budget_text.set(
-                f"Saldo local estimado: ${self.budget_remaining:.2f} de ${self.budget_loaded:.2f}\n"
-                f"Consumo estimado: ${spent:.2f} | Saldo proyectado: ${projected:.2f}\n"
-                f"Capacidad aproximada: {affordable} imágenes\n"
-                "Estimaciones locales; no sincronizadas con OpenAI."
+                f"Saldo en Visualia: ${self.budget_remaining:.2f} de ${self.budget_loaded:.2f}\n"
+                f"Consumido: ${spent:.2f} | Saldo proyectado: ${projected:.2f}\n"
+                f"Capacidad aproximada: {affordable} imágenes"
             )
         else:
-            self.budget_text.set("Presupuesto local: no configurado.\nEstimaciones locales; no sincronizadas con OpenAI.")
+            self.budget_text.set("Saldo: no configurado (usa Ajustar saldo).")
 
     def _clear_preview_state(self) -> None:
         self.preview_source_path = None
@@ -2778,5 +2943,27 @@ def main() -> None:
     root.mainloop()
 
 
+def prepare_photos(folder: str, result: str) -> int:
+    """Windowless mode kept from FotosPorItem: VISUALIA.exe --preparar-fotos <fotos> <resultado>."""
+    import fotos_motor
+
+    rows = fotos_motor.escanear(folder, os.path.join(result, "_trabajo"))
+    return 1 if fotos_motor.procesar(rows, folder, result) else 0
+
+
+def reduce_photos(folder: str, result: str, max_mb: str) -> int:
+    """Windowless: VISUALIA.exe --reducir-fotos <fotos> <resultado> <MB por foto>."""
+    import reducir_motor
+
+    base = Path(folder)
+    results = reducir_motor.procesar(
+        reducir_motor.listar(base), base, Path(result), reducir_motor.Ajustes(max_mb=float(max_mb)))
+    return 1 if any(item.estado == reducir_motor.ERROR for item in results) else 0
+
+
 if __name__ == "__main__":
+    if len(sys.argv) == 5 and sys.argv[1] == "--reducir-fotos":
+        sys.exit(reduce_photos(*sys.argv[2:]))
+    if len(sys.argv) == 4 and sys.argv[1] == "--preparar-fotos":
+        sys.exit(prepare_photos(sys.argv[2], sys.argv[3]))
     main()

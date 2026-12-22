@@ -3,6 +3,29 @@
 Aplicación de escritorio para Windows que edita imágenes con OpenAI, trabaja por lotes y puede crear
 infografías comerciales con texto exacto agregado localmente.
 
+## Novedades 1.5.0: preparar fotos por ITEM
+
+**Preparar fotos por ITEM** integra el programa FotosPorItem: lee las etiquetas en el equipo (sin OpenAI ni costo),
+agrupa las fotos por producto, permite corregirlas y genera `1_ORIGINALES`, `2_POR_ITEM` y `3_UNIDAS`.
+**Usar en Visualia** carga el resultado: una imagen por producto (`3_UNIDAS`) o cada foto por separado
+(`2_POR_ITEM`, agrupación *Por ITEM numerado*). Si hay un Excel configurado, avisa qué ITEM no aparecen en él.
+
+Para compilar se necesita `modelos\u2net.onnx` (168 MB, fuera de git por su tamaño); cópialo de una instalación
+de Visualia (`_internal\modelos`). Usa RapidOCR, ONNX Runtime, OpenCV y U2-Net.
+
+### Reducir tamaño de fotos
+
+Sustituye a ImageOptimizer Pro. Baja el peso por lote con un máximo en MB, a la mitad o con calidad fija; opcionalmente
+limita el lado más largo y cambia el formato. Conserva el nombre (ITEM) y no recomprime las fotos que ya cumplen.
+Guarda en `<carpeta>_REDUCIDAS`; si se elige reemplazar, los originales se mueven a `<carpeta>_originales`.
+
+## Novedades 1.4.7: consumo real
+
+Visualia registra los tokens que informa OpenAI en cada imagen y calcula el costo con el precio oficial.
+La pantalla principal muestra hoy, mes y total; **Ver consumo real** abre el historial, guardado en
+`%LOCALAPPDATA%\Visualia\consumo.jsonl`. Solo incluye lo generado con Visualia en ese equipo desde la 1.4.7.
+Los precios están en `usage_tracker.py`; un modelo sin precio verificado muestra tokens, pero no costo.
+
 ## Novedades 1.4.5: logos originales por MARCA
 
 En **Opciones avanzadas → Carpeta de logos (por MARCA)** selecciona la carpeta con los logos.
@@ -172,7 +195,7 @@ calidad, tamaño, coste estimado y duración. Los errores individuales no detien
 .\build_exe.bat
 ```
 
-Para esta versión el ejecutable queda en `dist\1.4.6`. El script no copia `.env`; configura la clave
+Para esta versión el ejecutable queda en `dist\1.5.0`. El script no copia `.env`; configura la clave
 desde la aplicación.
 
 ## Crear instalador profesional de Windows
@@ -184,7 +207,7 @@ acceso directo opcional, menú Inicio y desinstalador.
 .\crear_instalador.bat
 ```
 
-El resultado queda en `dist\installer\Instalador_VISUALIA_1.4.6.exe`. La configuración privada y la clave API
+El resultado queda en `dist\installer\Instalador_VISUALIA_1.5.0.exe`. La configuración privada y la clave API
 se guardan en `%LOCALAPPDATA%\Visualia\.env`; no se incluyen en el instalador y se conservan al actualizar.
 
 ## Pruebas

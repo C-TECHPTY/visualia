@@ -10,3 +10,5 @@ dist/
 *_generado*.png
 reporte_lote_*.csv
 assets/visualia-logo-chroma.png
+modelos/
+!Visualia.spec

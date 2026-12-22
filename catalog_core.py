@@ -33,7 +33,8 @@ PRODUCTO_EN_USO_PREMIUM_PROMPT = _repair_attachment_encoding(_PRODUCTO_EN_USO_PR
 
 
 SUPPORTED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff"}
-GROUPING_OPTIONS = ("Individual", "Por prefijo/SKU", "Por subcarpeta")
+ITEM_PHOTOS_GROUPING = "Por ITEM numerado (_01, _02)"
+GROUPING_OPTIONS = ("Individual", "Por prefijo/SKU", "Por subcarpeta", ITEM_PHOTOS_GROUPING)
 QUALITY_OPTIONS = ("Baja", "Media", "Alta")
 OUTPUT_STYLE_OPTIONS = ("Imagen IA", "Infografia con texto exacto")
 OUTPUT_FORMAT_OPTIONS = ("PNG", "JPG")
@@ -128,6 +129,9 @@ class ReportRow:
     estimated_cost_usd: float = 0.0
     elapsed_seconds: float = 0.0
     logo: str = ""
+    real_cost_usd: float | None = None
+    input_tokens: int = 0
+    output_tokens: int = 0
 
 
 def discover_images(folder: Path, recursive: bool = False) -> list[Path]:
@@ -153,6 +157,26 @@ def _normalize_metadata_key(value: str) -> str:
     return product_key(value)
 
 
+def _file_name_key(value: str) -> str:
+    """Excel ITEM as it looks in a file name: "173-029 TAUPE" -> "173-029-taupe"."""
+    return re.sub(r"\s+", "-", re.sub(r'[\\/:*?"<>|]', "_", value).strip()).casefold()
+
+
+def _metadata_finder(metadata: dict[str, dict[str, str]]):
+    """Exact ITEM first; then the same ITEM written with characters valid in a file name."""
+    by_file_name: dict[str, dict[str, str] | None] = {}
+    for key, row in metadata.items():
+        name = _file_name_key(key)
+        # Ambiguous names never match, unless they are two codes of the same row.
+        by_file_name[name] = row if by_file_name.get(name, row) is row else None
+
+    def find(value: str) -> dict[str, str]:
+        key = _normalize_metadata_key(value)
+        return metadata.get(key) or by_file_name.get(_file_name_key(key)) or {}
+
+    return find
+
+
 def load_metadata(path: Path | None) -> dict[str, dict[str, str]]:
     return load_product_source(path)
 
@@ -165,7 +189,7 @@ def build_product_jobs(
     metadata_options: dict | None = None,
 ) -> list[ProductJob]:
     if edit_in_place:
-        metadata = load_product_source(metadata_path, **(metadata_options or {}))
+        find_row = _metadata_finder(load_product_source(metadata_path, **(metadata_options or {})))
         jobs = []
         for image in discover_images(folder, recursive=True):
             if any(part.casefold() == "editadas" for part in image.relative_to(folder).parts[:-1]):
@@ -173,7 +197,7 @@ def build_product_jobs(
             jobs.append(ProductJob(
                 key=image.relative_to(folder).as_posix(),
                 images=[image],
-                metadata=metadata.get(_normalize_metadata_key(image.stem), {}),
+                metadata=find_row(image.stem),
                 output_folder=image.parent / "editadas",
                 output_key=image.stem,
             ))
@@ -181,7 +205,7 @@ def build_product_jobs(
         return jobs
     recursive = grouping == "Por subcarpeta"
     images = discover_images(folder, recursive=recursive)
-    metadata = load_product_source(metadata_path, **(metadata_options or {}))
+    find_row = _metadata_finder(load_product_source(metadata_path, **(metadata_options or {})))
     groups: dict[str, list[Path]] = {}
 
     for image in images:
@@ -189,19 +213,26 @@ def build_product_jobs(
             key = normalize_product_key(image.stem)
         elif grouping == "Por subcarpeta":
             key = image.parent.name
+        elif grouping == ITEM_PHOTOS_GROUPING:
+            if re.search(r"_ETIQUETA(?:_\d+)?$", image.stem, re.IGNORECASE):
+                continue  # Label photos identify the product; they are not references.
+            key = re.sub(r"_\d{2,}$", "", image.stem)
         else:
             key = image.name
         groups.setdefault(key, []).append(image)
 
     jobs = []
     for key, references in sorted(groups.items(), key=lambda item: item[0].casefold()):
-        row = metadata.get(_normalize_metadata_key(key), {})
+        row = find_row(key)
         if not row:
             for reference in references:
-                row = metadata.get(_normalize_metadata_key(reference.stem), {})
+                row = find_row(reference.stem)
                 if row:
                     break
-        jobs.append(ProductJob(key=references[0].stem if grouping == "Individual" else key, images=references, metadata=row))
+        job = ProductJob(key=references[0].stem if grouping == "Individual" else key, images=references, metadata=row)
+        if grouping == ITEM_PHOTOS_GROUPING:
+            job.item_code = key  # The printed ITEM must not carry the photo number.
+        jobs.append(job)
     assign_output_keys(jobs)
     return jobs
 
@@ -576,6 +607,7 @@ def write_report(output_folder: Path, rows: Iterable[ReportRow]) -> Path:
         for row in rows:
             data = {name: getattr(row, name) for name in fieldnames}
             data["estimated_cost_usd"] = f"{row.estimated_cost_usd:.4f}"
+            data["real_cost_usd"] = "" if row.real_cost_usd is None else f"{row.real_cost_usd:.6f}"
             data["elapsed_seconds"] = f"{row.elapsed_seconds:.2f}"
             writer.writerow(data)
     return report_path
