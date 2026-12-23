@@ -80,7 +80,7 @@ from catalog_core import (
 APP_NAME = "Generador de Imágenes por Lote"
 BRAND_NAME = "VISUALIA"
 APP_AUTHOR = "Creado por NELSON SANCHEZ DILLON"
-APP_VERSION = "1.6.0"
+APP_VERSION = "1.8.0"
 GITHUB_REPOSITORY = "C-TECHPTY/visualia"
 LATEST_RELEASE_API = f"https://api.github.com/repos/{GITHUB_REPOSITORY}/releases/latest"
 API_SIZES = ("1024x1024", "1536x1024", "1024x1536")
@@ -916,8 +916,8 @@ class BatchImageGeneratorApp:
         self.budget_text = StringVar(value="Presupuesto local: no configurado")
 
         self.usage_text = StringVar()
-        self.photo_sorter: Toplevel | None = None
         self.photo_reducer: Toplevel | None = None
+        self.photo_capture: Toplevel | None = None
         self.photo_extractor: Toplevel | None = None
         self.usage_ledger = UsageLedger(USAGE_PATH)
         self.estimated_cost = load_settings()[2]
@@ -993,10 +993,10 @@ class BatchImageGeneratorApp:
 
         photo_tools = ttk.Frame(folder_card, style="Plain.TFrame")
         photo_tools.pack(anchor="w", pady=(10, 0))
+        ttk.Button(photo_tools, text="Capturar y preparar fotos por ITEM",
+                   command=self._show_photo_capture).pack(side=LEFT, padx=(0, 8))
         ttk.Button(photo_tools, text="Extraer fotos por Excel",
-                   command=self._show_photo_extractor).pack(side=LEFT, padx=(0, 8))
-        ttk.Button(photo_tools, text="Preparar fotos por ITEM (leer etiquetas)",
-                   command=self._show_photo_sorter).pack(side=LEFT)
+                   command=self._show_photo_extractor).pack(side=LEFT)
         ttk.Button(photo_tools, text="Reducir tamaño de fotos",
                    command=self._show_photo_reducer).pack(side=LEFT, padx=(8, 0))
 
@@ -1899,18 +1899,17 @@ class BatchImageGeneratorApp:
         )
         container.columnconfigure(1, weight=1)
 
-    def _show_photo_sorter(self) -> None:
-        if self.photo_sorter is not None and self.photo_sorter.winfo_exists():
-            self.photo_sorter.deiconify()
-            self.photo_sorter.lift()
+    def _show_photo_capture(self) -> None:
+        if self.photo_capture is not None and self.photo_capture.winfo_exists():
+            self.photo_capture.deiconify()
+            self.photo_capture.lift()
             return
         try:
-            # Heavy image libraries load only when this window is needed.
-            from fotos_ui import VentanaFotos
+            from captura_ui import abrir
         except Exception as exc:
-            messagebox.showerror(APP_NAME, f"No se pudo abrir la preparación de fotos:\n{exc}")
+            messagebox.showerror(APP_NAME, f"No se pudo abrir la captura con la cámara:\n{exc}")
             return
-        self.photo_sorter = VentanaFotos(self.root, self._known_items, self._use_sorted_photos)
+        self.photo_capture = abrir(self.root, self._use_sorted_photos, self._known_items)
 
     def _show_photo_extractor(self) -> None:
         if self.photo_extractor is not None and self.photo_extractor.winfo_exists():

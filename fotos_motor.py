@@ -283,19 +283,19 @@ def _pegar(lienzo, pieza, x, y, w, h):
     lienzo.paste(pieza, pos, pieza if pieza.mode == "RGBA" else None)
 
 
-def componer(piezas, S=2000):
-    """Todas las piezas en una cuadricula sobre fondo blanco cuadrado."""
+def componer(piezas, S=2000, arriba=0):
+    """Todas las piezas en una cuadricula sobre fondo blanco cuadrado; 'arriba' deja libre esa franja (logo)."""
     lienzo = Image.new("RGB", (S, S), "white")
     m = int(S * 0.03)
     n = len(piezas)
     cols = 1 if n == 1 else 2 if n <= 4 else 3
     filas = (n + cols - 1) // cols
-    cw, ch = (S - m * (cols + 1)) // cols, (S - m * (filas + 1)) // filas
+    cw, ch = (S - m * (cols + 1)) // cols, (S - arriba - m * (filas + 1)) // filas
     for i, p in enumerate(piezas):
         f = i // cols
         en_fila = min(cols, n - f * cols)  # la ultima fila incompleta se centra
         dx = (cols - en_fila) * (cw + m) // 2
-        _pegar(lienzo, p, m + dx + (i % cols) * (cw + m), m + f * (ch + m), cw, ch)
+        _pegar(lienzo, p, m + dx + (i % cols) * (cw + m), arriba + m + f * (ch + m), cw, ch)
     return lienzo
 
 

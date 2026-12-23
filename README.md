@@ -3,6 +3,34 @@
 Aplicación de escritorio para Windows que edita imágenes con OpenAI, trabaja por lotes y puede crear
 infografías comerciales con texto exacto agregado localmente.
 
+## Novedades 1.8.0: logo de la marca y una sola opción de fotos
+
+**Capturar y preparar fotos por ITEM** reemplaza a *Capturar con la cámara* y a *Preparar fotos por ITEM*.
+
+- **Logo automático**: busca la marca en el texto de la etiqueta y, si no está, en las fotos del producto. Pega el
+  archivo original arriba a la izquierda de `UNIDAS\ITEM.jpg`. El nombre del archivo es la marca; los que no la dicen
+  se asocian en `captura_logos.py`. Si no la reconoce no pone nada; se puede elegir otra marca o *Sin logo*.
+  Usa una copia en `%LOCALAPPDATA%\Visualia\logos_captura` si la red no responde.
+- Si además hay una carpeta de logos en Opciones avanzadas, la imagen generada puede llevar el logo dos veces.
+- **Abrir carpeta de fotos**: procesa una tarjeta SD o una carpeta existente. Si la foto ya había llegado por el
+  celular, se queda con la de mayor tamaño, sin duplicarla.
+- **Configuración**: quitar el fondo, no repetir fotos iguales y enviar cada foto por separado a Visualia.
+
+## Novedades 1.7.0: capturar con la cámara
+
+**Capturar con la cámara** recibe sin cable las fotos de una Nikon D3400. Recorrido: cámara → Bluetooth (SnapBridge) →
+celular → FolderSync u otra app de sincronización → carpeta de Google Drive o My Cloud → Visualia. Llegan a 2 MP, el
+límite de SnapBridge en esa cámara. No hay vista en vivo ni disparo desde el PC: eso requiere cable USB.
+
+Las fotos se agrupan por la hora en que se tomaron, con la etiqueta después (o antes) del producto y dentro del mismo
+día. En la carpeta de destino quedan:
+
+- `ITEM_01.jpg`, `ITEM_02.jpg`: fotos del producto. `_ETIQUETAS` y `_SIN_ITEM`: etiquetas y fotos sin ITEM todavía.
+- `UNIDAS\ITEM.jpg`: imagen de 2000 x 2000 con todas las fotos del producto. Se rehace si cambian.
+- `_ANTERIORES`: unidas retocadas a mano que se reemplazaron. `_registro.json`: no borrar, evita repetir fotos.
+
+La configuración se guarda en `%USERPROFILE%\.captura_d3400.json`.
+
 ## Novedades 1.6.0: extraer fotos por Excel
 
 Sustituye a Rodeo Image Extractor. Lee los ITEM de un Excel o CSV (columna ITEM, Referencia, SKU o Código), busca sus
@@ -16,7 +44,7 @@ El lector reconoce etiquetas sin la palabra ITEM (`AP-300-003` sobre el código 
 
 ## Novedades 1.5.0: preparar fotos por ITEM
 
-**Preparar fotos por ITEM** integra el programa FotosPorItem: lee las etiquetas en el equipo (sin OpenAI ni costo),
+(La ventana de esta versión se sustituyó en la 1.8.0.) **Preparar fotos por ITEM** integra el programa FotosPorItem: lee las etiquetas en el equipo (sin OpenAI ni costo),
 agrupa las fotos por producto, permite corregirlas y genera `1_ORIGINALES`, `2_POR_ITEM` y `3_UNIDAS`.
 **Usar en Visualia** carga el resultado: una imagen por producto (`3_UNIDAS`) o cada foto por separado
 (`2_POR_ITEM`, agrupación *Por ITEM numerado*). Si hay un Excel configurado, avisa qué ITEM no aparecen en él.
@@ -206,7 +234,7 @@ calidad, tamaño, coste estimado y duración. Los errores individuales no detien
 .\build_exe.bat
 ```
 
-Para esta versión el ejecutable queda en `dist\1.6.0`. El script no copia `.env`; configura la clave
+Para esta versión el ejecutable queda en `dist\1.8.0`. El script no copia `.env`; configura la clave
 desde la aplicación.
 
 ## Crear instalador profesional de Windows
@@ -218,7 +246,7 @@ acceso directo opcional, menú Inicio y desinstalador.
 .\crear_instalador.bat
 ```
 
-El resultado queda en `dist\installer\Instalador_VISUALIA_1.6.0.exe`. La configuración privada y la clave API
+El resultado queda en `dist\installer\Instalador_VISUALIA_1.8.0.exe`. La configuración privada y la clave API
 se guardan en `%LOCALAPPDATA%\Visualia\.env`; no se incluyen en el instalador y se conservan al actualizar.
 
 ## Pruebas
