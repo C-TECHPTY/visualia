@@ -80,7 +80,7 @@ from catalog_core import (
 APP_NAME = "Generador de Imágenes por Lote"
 BRAND_NAME = "VISUALIA"
 APP_AUTHOR = "Creado por NELSON SANCHEZ DILLON"
-APP_VERSION = "1.5.2"
+APP_VERSION = "1.6.0"
 GITHUB_REPOSITORY = "C-TECHPTY/visualia"
 LATEST_RELEASE_API = f"https://api.github.com/repos/{GITHUB_REPOSITORY}/releases/latest"
 API_SIZES = ("1024x1024", "1536x1024", "1024x1536")
@@ -918,6 +918,7 @@ class BatchImageGeneratorApp:
         self.usage_text = StringVar()
         self.photo_sorter: Toplevel | None = None
         self.photo_reducer: Toplevel | None = None
+        self.photo_extractor: Toplevel | None = None
         self.usage_ledger = UsageLedger(USAGE_PATH)
         self.estimated_cost = load_settings()[2]
         self.budget_enabled, self.budget_loaded, self.budget_remaining = load_budget()
@@ -992,6 +993,8 @@ class BatchImageGeneratorApp:
 
         photo_tools = ttk.Frame(folder_card, style="Plain.TFrame")
         photo_tools.pack(anchor="w", pady=(10, 0))
+        ttk.Button(photo_tools, text="Extraer fotos por Excel",
+                   command=self._show_photo_extractor).pack(side=LEFT, padx=(0, 8))
         ttk.Button(photo_tools, text="Preparar fotos por ITEM (leer etiquetas)",
                    command=self._show_photo_sorter).pack(side=LEFT)
         ttk.Button(photo_tools, text="Reducir tamaño de fotos",
@@ -1908,6 +1911,37 @@ class BatchImageGeneratorApp:
             messagebox.showerror(APP_NAME, f"No se pudo abrir la preparación de fotos:\n{exc}")
             return
         self.photo_sorter = VentanaFotos(self.root, self._known_items, self._use_sorted_photos)
+
+    def _show_photo_extractor(self) -> None:
+        if self.photo_extractor is not None and self.photo_extractor.winfo_exists():
+            self.photo_extractor.deiconify()
+            self.photo_extractor.lift()
+            return
+        from extraer_ui import VentanaExtraer
+
+        source = self.metadata_file.get().strip()
+        self.photo_extractor = VentanaExtraer(
+            self.root, user_data_folder() / "extraer.json", source if Path(source).is_file() else "",
+            self._use_extracted_photos)
+
+    def _use_extracted_photos(self, folder: Path, source: Path, by_folder: bool) -> None:
+        self.edit_in_place.set(False)
+        self.input_folder.set(str(folder))
+        self.grouping.set("Por subcarpeta" if by_folder else ITEM_PHOTOS_GROUPING)
+        if not self.output_folder.get().strip():
+            self.output_folder.set(str(folder.with_name(folder.name + "_VISUALIA")))
+        note = ""
+        # The same Excel also feeds the product data when it is a valid source and none was chosen.
+        if not self.metadata_file.get().strip():
+            try:
+                load_product_source(source)
+                self.metadata_file.set(str(source))
+            except Exception:
+                note = " El Excel no se pudo usar como ficha de productos; elígelo en Opciones avanzadas."
+        self._clear_preview_state()
+        self._update_counter()
+        self.root.lift()
+        self.status.set(f"Fotos extraídas: {self._image_count()} producto(s). Revisa el prompt y genera la vista previa.{note}")
 
     def _show_photo_reducer(self) -> None:
         if self.photo_reducer is not None and self.photo_reducer.winfo_exists():
@@ -2961,7 +2995,20 @@ def reduce_photos(folder: str, result: str, max_mb: str) -> int:
     return 1 if any(item.estado == reducir_motor.ERROR for item in results) else 0
 
 
+def extract_photos(source: str, folder: str, result: str) -> int:
+    """Windowless: VISUALIA.exe --extraer-fotos <excel> <carpeta de fotos> <resultado>."""
+    import extraer_motor
+
+    output = Path(result)
+    items, _ = extraer_motor.leer_items(Path(source))
+    found = extraer_motor.buscar(items, extraer_motor.indexar(Path(folder), excluir=output), False)
+    extraer_motor.copiar(found, output)
+    return 0 if any(item.copiadas for item in found) else 1
+
+
 if __name__ == "__main__":
+    if len(sys.argv) == 5 and sys.argv[1] == "--extraer-fotos":
+        sys.exit(extract_photos(*sys.argv[2:]))
     if len(sys.argv) == 5 and sys.argv[1] == "--reducir-fotos":
         sys.exit(reduce_photos(*sys.argv[2:]))
     if len(sys.argv) == 4 and sys.argv[1] == "--preparar-fotos":

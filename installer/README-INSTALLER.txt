@@ -1,7 +1,7 @@
 VISUALIA - INFORMACIÓN DEL INSTALADOR
 
 Producto: Visualia - Generador de Imágenes por Lote
-Versión: 1.5.2
+Versión: 1.6.0
 Creador y editor: Nelson Sanchez Dillon
 
 El asistente muestra primero el aviso de privacidad y las advertencias, y exige

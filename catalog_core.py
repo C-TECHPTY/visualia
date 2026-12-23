@@ -159,7 +159,7 @@ def _normalize_metadata_key(value: str) -> str:
 
 def _file_name_key(value: str) -> str:
     """Excel ITEM as it looks in a file name: "173-029 TAUPE" -> "173-029-taupe"."""
-    return re.sub(r"\s+", "-", re.sub(r'[\\/:*?"<>|]', "_", value).strip()).casefold()
+    return re.sub(r'[\s\\/:*?"<>|_-]+', "-", value.strip()).casefold()
 
 
 def _metadata_finder(metadata: dict[str, dict[str, str]]):

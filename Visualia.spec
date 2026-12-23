@@ -3,7 +3,7 @@
 from pathlib import Path
 from PyInstaller.utils.hooks import collect_all, collect_dynamic_libs
 
-VERSION = "1.5.2"
+VERSION = "1.6.0"
 MODEL = Path("modelos/u2net.onnx")
 if not MODEL.is_file():
     raise SystemExit("Falta modelos\\u2net.onnx (168 MB). No esta en git: copialo de una instalacion de Visualia "
@@ -14,7 +14,7 @@ datas += [("assets", "assets"), (str(MODEL), "modelos")]
 binaries += collect_dynamic_libs("onnxruntime")
 
 a = Analysis(
-    ["main.py"], datas=datas, binaries=binaries, hiddenimports=hiddenimports + ["fotos_ui", "fotos_motor", "reducir_ui", "reducir_motor"],
+    ["main.py"], datas=datas, binaries=binaries, hiddenimports=hiddenimports + ["fotos_ui", "fotos_motor", "extraer_ui", "extraer_motor", "xlrd", "reducir_ui", "reducir_motor"],
     excludes=["onnxruntime.transformers", "onnxruntime.tools", "onnxruntime.quantization", "matplotlib", "scipy", "pandas"],
 )
 # Solo se leen fotos: el componente de video de OpenCV (28 MB) no se usa.

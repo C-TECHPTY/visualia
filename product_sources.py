@@ -12,6 +12,8 @@ def header(value):
 
 
 IDENTIFIERS = ("item", "sku", "codigo", "archivo", "file", "producto id")
+# Used only when a table has none of the identifiers above: a reference may repeat across ITEMs.
+FALLBACK_IDENTIFIER = "referencia"
 FIELDS = set(IDENTIFIERS) | {"producto", "nombre", "descripcion", "caracteristicas", "tamano", "peso", "material", "empaque", "ean", "marca", "medidas", "color", "capacidad"}
 
 
@@ -91,6 +93,8 @@ def _records(path, individual, sheet_name, key_column, header_row):
             continue
         wanted = (header(key_column),) if key_column else IDENTIFIERS
         index = header_row - 1 if header_row else next((i for i, r in enumerate(values) if any(header(c) in wanted for c in r)), None)
+        if index is None and not key_column:
+            index = next((i for i, r in enumerate(values) if any(header(c) == FALLBACK_IDENTIFIER for c in r)), None)
         if index is None and individual:
             index = next((i for i, r in enumerate(values) if sum(header(c) in FIELDS for c in r) >= 2), None)
         if index is None or index >= len(values):
@@ -124,6 +128,8 @@ def load_product_source(path, sheet_name="", key_column="", header_row=0):
             raise ValueError(f"{file.name}: se esperaba una ficha de un solo producto. Usa el modo Excel general para tablas con varios productos.")
         for row in records:
             identifiers = [row[k] for k in ((header(key_column),) if key_column else IDENTIFIERS) if row.get(k)]
+            if not identifiers and not key_column and row.get(FALLBACK_IDENTIFIER):
+                identifiers = [row[FALLBACK_IDENTIFIER]]
             if folder:
                 filename_key = product_key(file.stem)
                 if identifiers and filename_key not in {product_key(v) for v in identifiers}:

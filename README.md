@@ -3,6 +3,12 @@
 Aplicación de escritorio para Windows que edita imágenes con OpenAI, trabaja por lotes y puede crear
 infografías comerciales con texto exacto agregado localmente.
 
+## Novedades 1.6.0: extraer fotos por Excel
+
+Sustituye a Rodeo Image Extractor. Lee los ITEM de un Excel o CSV (columna ITEM, Referencia, SKU o Código), busca sus
+fotos en una carpeta o servidor y las copia listas para generar. Los originales solo se leen. Guarda un Excel con los
+ITEM sin foto y nombres parecidos. La carpeta elegida se recuerda en `%LOCALAPPDATA%\Visualia\extraer.json`.
+
 ## Novedades 1.5.1
 
 El lector reconoce etiquetas sin la palabra ITEM (`AP-300-003` sobre el código de barras) y códigos con prefijo
@@ -200,7 +206,7 @@ calidad, tamaño, coste estimado y duración. Los errores individuales no detien
 .\build_exe.bat
 ```
 
-Para esta versión el ejecutable queda en `dist\1.5.2`. El script no copia `.env`; configura la clave
+Para esta versión el ejecutable queda en `dist\1.6.0`. El script no copia `.env`; configura la clave
 desde la aplicación.
 
 ## Crear instalador profesional de Windows
@@ -212,7 +218,7 @@ acceso directo opcional, menú Inicio y desinstalador.
 .\crear_instalador.bat
 ```
 
-El resultado queda en `dist\installer\Instalador_VISUALIA_1.5.2.exe`. La configuración privada y la clave API
+El resultado queda en `dist\installer\Instalador_VISUALIA_1.6.0.exe`. La configuración privada y la clave API
 se guardan en `%LOCALAPPDATA%\Visualia\.env`; no se incluyen en el instalador y se conservan al actualizar.
 
 ## Pruebas
