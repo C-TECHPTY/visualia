@@ -111,7 +111,9 @@ class LectorEtiqueta:
 class Sesion:
     """Fotos ya guardadas en una carpeta de destino, con su registro."""
 
-    def __init__(self, destino, etiqueta_primero=False, lector=None):
+    def __init__(self, destino, etiqueta_primero=False, lector=None, unidas_en=""):
+        """unidas_en: carpeta propia para las imagenes unidas; '' = UNIDAS dentro del destino."""
+        self.unidas_en = unidas_en
         self.destino, self.etiqueta_primero = destino, etiqueta_primero
         self.lector = lector or LectorEtiqueta()
         self.candado = threading.RLock()
@@ -293,8 +295,37 @@ class Sesion:
             self.guardar()
 
     # -------------------------------------------------------------- imagen unida por ITEM
+    def carpeta_unidas(self, en=None):
+        return (self.unidas_en if en is None else en) or os.path.join(self.destino, UNIDAS)
+
     def ruta_unida(self, item):
-        return os.path.join(self.destino, UNIDAS, nombre_item(item) + ".jpg")
+        return os.path.join(self.carpeta_unidas(), nombre_item(item) + ".jpg")
+
+    def _mudar_unidas(self):
+        """Lleva las unidas ya hechas a la carpeta elegida ahora (tambien las retocadas a mano)."""
+        with self.candado:
+            pendientes = [n for n, u in self.unidas.items() if u.get("en", "") != self.unidas_en]
+        for nombre in pendientes:
+            with self.candado:
+                u = self.unidas[nombre]
+                vieja = os.path.join(self.carpeta_unidas(u.get("en", "")), nombre + ".jpg")
+                nueva = self.ruta_unida(nombre)
+                if os.path.exists(vieja) and not os.path.samefile(os.path.dirname(vieja), os.path.dirname(nueva)):
+                    if os.path.exists(nueva) and huella(nueva) != huella(vieja):
+                        self._guardar_anterior(nombre, nueva)   # otra imagen con ese nombre: no se pierde
+                    temporal = os.path.join(os.path.dirname(nueva), f"~{nombre}.tmp")
+                    shutil.copyfile(vieja, temporal)   # la vieja se borra solo con la copia completa
+                    os.replace(temporal, nueva)
+                    os.remove(vieja)
+                elif not os.path.exists(nueva):
+                    u.pop("receta", None)   # la carpeta anterior no esta: se arma de nuevo
+                u["en"] = self.unidas_en
+                self.guardar()
+        if pendientes and self.unidas_en:
+            try:
+                os.rmdir(self.carpeta_unidas(""))   # solo si quedo vacia
+            except OSError:
+                pass
 
     def _planear_unidas(self):
         """{nombre: [registros]} con las fotos de producto que existen, en el orden en que se tomaron."""
@@ -308,12 +339,15 @@ class Sesion:
 
     def _apartar(self, nombre):
         """Quita una unida vieja. Si alguien la retoco, no se pierde: pasa a _ANTERIORES."""
-        ruta = os.path.join(self.destino, UNIDAS, nombre + ".jpg")
+        ruta = self.ruta_unida(nombre)
         if not os.path.exists(ruta):
             return
         if huella(ruta) == self.unidas.get(nombre, {}).get("huella"):
             os.remove(ruta)
             return
+        self._guardar_anterior(nombre, ruta)
+
+    def _guardar_anterior(self, nombre, ruta):
         carpeta = os.path.join(self.destino, ANTERIORES)
         os.makedirs(carpeta, exist_ok=True)
         shutil.move(ruta, self._libre(carpeta, nombre, ".jpg"))
@@ -378,6 +412,11 @@ class Sesion:
             self._completar_textos()
         with self.candado:
             plan = self._planear_unidas()
+        if plan or self.unidas:
+            os.makedirs(self.carpeta_unidas(), exist_ok=True)   # sin acceso a la carpeta: error y se reintenta
+            self._mudar_unidas()
+        with self.candado:
+            plan = self._planear_unidas()
             for nombre in [n for n in self.unidas if n not in plan]:
                 self._apartar(nombre)
                 del self.unidas[nombre]
@@ -402,7 +441,7 @@ class Sesion:
             if not datos:
                 continue
             imagen = self._armar(datos, marca)
-            carpeta = os.path.join(self.destino, UNIDAS)
+            carpeta = self.carpeta_unidas()
             os.makedirs(carpeta, exist_ok=True)
             temporal, final = os.path.join(carpeta, f"~{nombre}.tmp"), os.path.join(carpeta, nombre + ".jpg")
             try:
@@ -410,7 +449,8 @@ class Sesion:
                 with self.candado:
                     self._apartar(nombre)
                     os.replace(temporal, final)
-                    self.unidas[nombre] = {"fotos": receta[0], "huella": huella(final), "receta": receta}
+                    self.unidas[nombre] = {"fotos": receta[0], "huella": huella(final), "receta": receta,
+                                           "en": self.unidas_en}
                     self.guardar()
             finally:
                 if os.path.exists(temporal):
@@ -460,7 +500,7 @@ class Unidor(threading.Thread):
         self.pedidas.put(item)
 
     def run(self):
-        ultimo = ""
+        ultimo, marcas = "", None
         while not self.fin.wait(self.cada):
             if self.ocupado():
                 continue
@@ -471,6 +511,9 @@ class Unidor(threading.Thread):
                 for nombre, marca in self.s.actualizar_unidas(forzar):
                     self.avisar("unida", nombre, marca)
                 ultimo = ""
+                if self.s.logos and marcas != list(self.s.logos.mapa):
+                    marcas = list(self.s.logos.mapa)
+                    self.avisar("marcas")
             except Exception as ex:   # abierta en otro programa o disco sin acceso: se reintenta
                 for item in forzar:
                     self.pedidas.put(item)
@@ -508,7 +551,7 @@ class Vigilante:
         def buscar():
             try:
                 hallados = {c: r for c, r in self.listar(carpeta, False).items()
-                            if not dentro_de(r, self.s.destino)}
+                            if not dentro_de(r, self.s.destino) and not dentro_de(r, self.s.carpeta_unidas())}
                 with self.s.candado:
                     nuevos = sorted((r, c) for c, r in hallados.items() if c not in self.s.vistos)
                 self.avisar("halladas", carpeta, nuevos)

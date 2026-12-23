@@ -34,7 +34,8 @@ def reconocer(textos, marcas):
     palabras = {_plano(w) for t in textos if len(t.split()) <= 3 for w in t.split()}
     mejor, puntos = "", 0.0
     for marca in marcas:
-        if marca in SOLO_A_MANO:
+        base = re.sub(r"\s*\d+$", "", marca)
+        if marca in SOLO_A_MANO or base != marca and base in marcas:   # 'MARCA2' es otra version de MARCA
             continue
         for frase in (_plano(marca), *FRASES.get(marca, ())):
             if len(frase) < 6:   # LAV, RAF, RCR: solo como palabra suelta, para no hallarlas dentro de otra
@@ -53,7 +54,7 @@ class Logos:
     """Logos de una carpeta (normalmente de red), con copia local por si la red no responde."""
 
     def __init__(self, carpeta, copia):
-        self.carpeta, self.copia, self.mapa, self._leido = carpeta, copia, {}, None
+        self.carpeta, self.copia, self.mapa, self._leido, self.listos = carpeta, copia, {}, None, False
 
     def refrescar(self):
         if self._leido is not None and time.monotonic() - self._leido < CADA_SEG:
@@ -75,11 +76,14 @@ class Logos:
             archivos = sorted(os.listdir(self.copia))
         except OSError:
             archivos = []
-        self.mapa = {}
+        mapa = {}   # se cambia de una vez: la ventana lo lee desde otro hilo
         for f in archivos:
             base = os.path.splitext(f)[0]
             nombre = NOMBRES.get(re.sub(r"[\s_-]+", "", base).lower()) or re.sub(r"[\s_-]+", " ", base).strip().upper()
-            self.mapa.setdefault(nombre, os.path.join(self.copia, f))
+            if nombre in mapa:   # dos archivos de la misma marca: el segundo se elige a mano por su nombre
+                nombre = base.strip().upper()
+            mapa.setdefault(nombre, os.path.join(self.copia, f))
+        self.mapa, self.listos = mapa, True
 
     def firma(self, marca):
         """Cambia si cambia el archivo del logo: asi se rehacen las unidas."""

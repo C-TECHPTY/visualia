@@ -180,6 +180,43 @@ class CapturaTest(unittest.TestCase):
         self.assertEqual(s.actualizar_unidas(), [])
         self.assertEqual(s.actualizar_unidas(["912-0004-28"]), [("912-0004-28", "")])
 
+    def test_unidas_en_otra_carpeta(self):
+        s, rs = self.producto()
+        s.actualizar_unidas()
+        with open(s.ruta_unida("912-0004-28"), "ab") as f:
+            f.write(b"retocada")
+        otra = os.path.join(self.t, "servidor", "unidas")
+        os.makedirs(otra)
+        with open(os.path.join(otra, "912-0004-28.jpg"), "wb") as f:
+            f.write(b"de otro")
+        s = motor.Sesion(self.d, unidas_en=otra)
+        self.assertEqual(s.actualizar_unidas(), [])   # se muda tal cual, con su retoque
+        self.assertEqual(os.listdir(otra), ["912-0004-28.jpg"])
+        with open(s.ruta_unida("912-0004-28"), "rb") as f:
+            self.assertTrue(f.read().endswith(b"retocada"))
+        self.assertEqual(self.salida("_ANTERIORES"), ["912-0004-28.jpg"])   # la que habia no se pierde
+        self.assertFalse(os.path.exists(os.path.join(self.d, "UNIDAS")))
+        self.assertEqual(len(self.salida()), 3)
+        s.dejar_fuera({rs[0]["huella"]})   # las siguientes tambien se hacen alli
+        self.assertEqual(len(s.actualizar_unidas()), 1)
+        s = motor.Sesion(self.d)   # y se puede volver
+        self.assertEqual(s.actualizar_unidas(), [])
+        self.assertEqual(self.salida("UNIDAS"), ["912-0004-28.jpg"])
+        self.assertEqual(os.listdir(otra), [])
+
+    def test_carpeta_de_unidas_sin_conexion(self):
+        s, rs = self.producto()
+        s.actualizar_unidas()
+        malo = os.path.join(self.t, "archivo")
+        open(malo, "w").close()
+        s = motor.Sesion(self.d, unidas_en=os.path.join(malo, "x"))
+        with self.assertRaises(OSError):
+            s.actualizar_unidas()
+        self.assertEqual(self.salida("UNIDAS"), ["912-0004-28.jpg"])
+        s.unidas_en = os.path.join(self.t, "ya")   # cuando vuelve, se muda
+        self.assertEqual(s.actualizar_unidas(), [])
+        self.assertEqual(os.listdir(s.unidas_en), ["912-0004-28.jpg"])
+
     def logos(self):
         carpeta = os.path.join(self.t, "logos")
         os.mkdir(carpeta)
@@ -219,6 +256,15 @@ class CapturaTest(unittest.TestCase):
                               (["no lavar en maquina", "grafito", "lavable"], ""), (["conditions herein"], ""),
                               (["Rodeo Import", "Made in P.R.C"], ""), ([], "")):
             self.assertEqual(reconocer(tuple(textos), marcas), marca, textos)
+
+    def test_varios_logos_de_una_marca(self):
+        lo = self.logos()
+        for n in ("ANIMAL PLANET", "ANIMAL-PLANET", "ANIMAL-PLANET2"):
+            Image.new("RGBA", (9, 9)).save(os.path.join(lo.carpeta, n + ".png"))
+        lo.refrescar()
+        self.assertTrue({"ANIMAL PLANET", "ANIMAL-PLANET", "ANIMAL PLANET2"} <= set(lo.mapa))
+        for texto in ("animal planet", "anima1 planet2", "animol planet"):
+            self.assertEqual(reconocer((texto,), tuple(lo.mapa)), "ANIMAL PLANET")
 
     def test_la_tarjeta_mejora_la_foto_sin_duplicarla(self):
         s, rs = self.producto()

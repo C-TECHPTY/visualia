@@ -19,6 +19,7 @@ INICIAL = {
     "etiqueta_primero": False,
     "logos": r"X:\MARCAS  + ARTES\MARCA COMPLETAS RODEO 2025\1x", "poner_logo": True,
     "recortar": False, "sin_repetidas": False, "separadas": False,
+    "unidas_aparte": False, "unidas": "",
 }
 COPIA_LOGOS = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "Visualia", "logos_captura")
 AUTOMATICA, SIN_LOGO = "Automático", "Sin logo"
@@ -79,6 +80,8 @@ class Ventana:
         self.v_recortar = tk.BooleanVar(value=cfg["recortar"])
         self.v_sinrep = tk.BooleanVar(value=cfg["sin_repetidas"])
         self.v_separadas = tk.BooleanVar(value=cfg["separadas"])
+        self.v_aparte = tk.BooleanVar(value=cfg["unidas_aparte"])
+        self.v_unidas = tk.StringVar(value=cfg["unidas"])
         self.v_marca = tk.StringVar(value=AUTOMATICA)
         self.v_item, self.v_zoom = tk.StringVar(), tk.StringVar()
         self.v_estado = tk.StringVar(value="Presione Iniciar y tome fotos.")
@@ -216,16 +219,25 @@ class Ventana:
         b = Boton(p, text="Elegir...", command=lambda: self._elegir(self.v_destino))
         b.grid(row=2, column=2)
         self.fijos += [e, b]
-        c = Casilla(p, text="Poner el logo de la marca", variable=self.v_poner_logo)
+        c = Casilla(p, text="Guardar UNIDAS en otro lugar", variable=self.v_aparte)
         c.grid(row=3, column=0, sticky="w", pady=2)
-        e = Campo(p, textvariable=self.v_logos)
+        e = Campo(p, textvariable=self.v_unidas)
         e.grid(row=3, column=1, sticky="we", padx=6)
-        b = Boton(p, text="Elegir...", command=lambda: self._elegir(self.v_logos))
+        b = Boton(p, text="Elegir...", command=lambda: self._elegir(self.v_unidas) and self.v_aparte.set(True))
         b.grid(row=3, column=2)
+        Texto(p, text="Sin marcar: dentro de la carpeta de arriba", variante="Suave.").grid(
+            row=3, column=3, sticky="w", padx=8)
+        self.fijos += [c, e, b]
+        c = Casilla(p, text="Poner el logo de la marca", variable=self.v_poner_logo)
+        c.grid(row=4, column=0, sticky="w", pady=2)
+        e = Campo(p, textvariable=self.v_logos)
+        e.grid(row=4, column=1, sticky="we", padx=6)
+        b = Boton(p, text="Elegir...", command=lambda: self._elegir(self.v_logos))
+        b.grid(row=4, column=2)
         self.fijos += [c, e, b]
         opc, mas = Marco(p), Marco(p)
-        opc.grid(row=4, column=0, columnspan=4, sticky="w", pady=(8, 0))
-        mas.grid(row=5, column=0, columnspan=4, sticky="w", pady=(6, 0))
+        opc.grid(row=5, column=0, columnspan=4, sticky="w", pady=(8, 0))
+        mas.grid(row=6, column=0, columnspan=4, sticky="w", pady=(6, 0))
         for texto, valor in (("Fotografío la etiqueta DESPUÉS del producto", False),
                              ("Fotografío la etiqueta ANTES del producto", True)):
             w = Opcion(opc, text=texto, variable=self.v_primero, value=valor)
@@ -240,7 +252,7 @@ class Ventana:
             w.pack(side="left", padx=(0, 16))
             self.fijos.append(w)
         Texto(p, variante="Suave.", text="Para cambiar algo, presione Detener primero."
-                  ).grid(row=6, column=0, columnspan=4, sticky="w", pady=(6, 0))
+                  ).grid(row=7, column=0, columnspan=4, sticky="w", pady=(6, 0))
         return p
 
     def _teclas(self):
@@ -277,6 +289,7 @@ class Ventana:
         d = filedialog.askdirectory(parent=self.raiz, title="Elija la carpeta")
         if d:
             var.set(os.path.normpath(d))
+        return bool(d)
 
     def _abrir(self):
         if os.path.isdir(self.v_destino.get()):
@@ -323,6 +336,13 @@ class Ventana:
         usados = {n: o[1].get().strip() for n, o in self.origenes.items() if o[0].get() and o[1].get().strip()}
         if not usados or not destino:
             return self.msg.showwarning(TITULO, "Marque al menos un origen y elija dónde guardar.")
+        unidas = self._unidas_aparte()
+        if self.v_aparte.get() and not unidas:
+            return self.msg.showwarning(TITULO, "Elija la carpeta para las unidas o desmarque esa opción.")
+        if unidas and (not os.path.isabs(unidas) or motor.dentro_de(destino, unidas) and motor.dentro_de(unidas, destino)
+                       or any(motor.dentro_de(unidas, c) for c in usados.values())):
+            return self.msg.showwarning(TITULO, "La carpeta de las unidas debe ser distinta a la de las fotos "
+                                                "renombradas y estar fuera de las que se vigilan. Elija otra.")
         for carpeta in usados.values():
             problema = motor.problema_origen(carpeta)
             if problema:
@@ -338,7 +358,7 @@ class Ventana:
                         self.msg.showwarning(TITULO, f"No se pudo crear {carpeta}:\n{ex}")
         try:
             self.bloqueo = motor.Bloqueo(destino)
-            self.sesion = motor.Sesion(destino, self.v_primero.get())
+            self.sesion = motor.Sesion(destino, self.v_primero.get(), unidas_en=unidas)
             self.sesion.recortar, self.sesion.sin_repetidas = self.v_recortar.get(), self.v_sinrep.get()
             if self.v_poner_logo.get() and self.v_logos.get().strip():
                 self.sesion.logos = Logos(self.v_logos.get().strip(), COPIA_LOGOS)
@@ -400,12 +420,18 @@ class Ventana:
         etiqueta.configure(text=texto[:60], foreground=SUAVE if bien is None else VERDE if bien else ROJO)
         corta.set(f"{'○' if bien is None else '●' if bien else '✕'} {nombre}{'' if bien in (None, True) else ' sin conexión'}")
 
+    def _unidas_aparte(self):
+        """Carpeta elegida para las unidas, o '' si van dentro de la general."""
+        ruta = self.v_unidas.get().strip()
+        return os.path.normpath(ruta) if self.v_aparte.get() and ruta else ""
+
     def _guardar_config(self):
         cfg = {"origenes": {n: {"usar": o[0].get(), "carpeta": o[1].get().strip()} for n, o in self.origenes.items()},
                "destino": self.v_destino.get().strip(), "etiqueta_primero": self.v_primero.get(),
                "vigilando": self.vigilante is not None, "logos": self.v_logos.get().strip(),
                "poner_logo": self.v_poner_logo.get(), "recortar": self.v_recortar.get(),
-               "sin_repetidas": self.v_sinrep.get(), "separadas": self.v_separadas.get()}
+               "sin_repetidas": self.v_sinrep.get(), "separadas": self.v_separadas.get(),
+               "unidas_aparte": self.v_aparte.get(), "unidas": self.v_unidas.get().strip()}
         try:
             with open(CONFIG, "w", encoding="utf-8") as f:
                 json.dump(cfg, f, ensure_ascii=False, indent=1)
@@ -452,6 +478,8 @@ class Ventana:
     def _mostrar_marca(self, r):
         if not self.sesion.logos:
             return self.v_marca.set("Logos desactivados")
+        if self.sesion.logos.listos is False:
+            return self.v_marca.set("Leyendo los logos...")
         with self.sesion.candado:
             elegida = self.sesion.marcas.get(motor.nombre_item(r["item"])) if r["item"] else None
             marca = self.sesion.marca_automatica(r["item"]) if r["item"] and elegida is None else elegida
@@ -478,9 +506,17 @@ class Ventana:
 
     def _usar(self):
         destino, separadas = self.v_destino.get().strip(), self.v_separadas.get()
-        carpeta = destino if separadas else os.path.join(destino, motor.UNIDAS)
+        carpeta = destino if separadas else self._unidas_aparte() or os.path.join(destino, motor.UNIDAS)
         if not os.path.isdir(carpeta) or not motor.fotos_motor.listar_fotos(carpeta):
             return self.msg.showinfo(TITULO, "Todavía no hay fotos con ITEM para usar.")
+        if not separadas and self._unidas_aparte() and self.sesion:   # carpeta compartida: puede tener de todo
+            propias = {n.casefold() + ".jpg" for n in self.sesion.unidas}
+            ajenas = [f for f in map(os.path.basename, motor.fotos_motor.listar_fotos(carpeta))
+                      if f.casefold() not in propias]
+            if ajenas and not self.msg.askyesno(TITULO, f"En la carpeta de las unidas hay {len(ajenas)} imagen(es) que "
+                                                "no hizo este programa y también se cargarían:\n\n"
+                                                + "\n".join(ajenas[:12]) + "\n\n¿Cargar todas?"):
+                return
         faltan = self._faltan_en_excel()
         if faltan and not self.msg.askyesno(TITULO, "Estos ITEM no aparecen en el Excel. Puede ser una etiqueta mal "
                                             "leída; saldrían sin ficha:\n\n" + ", ".join(faltan[:30])
@@ -609,6 +645,10 @@ class Ventana:
             self._refrescar()
             if self.unida and self.unida.casefold() == d[0].casefold():
                 self._mostrar_unida()
+        elif evento == "marcas":
+            r = self._registro(self.actual)
+            if r:
+                self._mostrar_marca(r)
         elif evento == "halladas":
             self._confirmar_importar(*d)
         elif evento == "error":

@@ -3,6 +3,11 @@
 Aplicación de escritorio para Windows que edita imágenes con OpenAI, trabaja por lotes y puede crear
 infografías comerciales con texto exacto agregado localmente.
 
+## Novedades 1.8.1: carpeta propia para las unidas
+
+En **Capturar y preparar fotos por ITEM → Configuración**, *Guardar UNIDAS en otro lugar* permite elegir dónde quedan
+las imágenes unidas. Las que ya estaban hechas se mueven a esa carpeta; las fotos separadas no cambian de lugar.
+
 ## Novedades 1.8.0: logo de la marca y una sola opción de fotos
 
 **Capturar y preparar fotos por ITEM** reemplaza a *Capturar con la cámara* y a *Preparar fotos por ITEM*.
@@ -234,7 +239,7 @@ calidad, tamaño, coste estimado y duración. Los errores individuales no detien
 .\build_exe.bat
 ```
 
-Para esta versión el ejecutable queda en `dist\1.8.0`. El script no copia `.env`; configura la clave
+Para esta versión el ejecutable queda en `dist\1.8.1`. El script no copia `.env`; configura la clave
 desde la aplicación.
 
 ## Crear instalador profesional de Windows
@@ -246,7 +251,7 @@ acceso directo opcional, menú Inicio y desinstalador.
 .\crear_instalador.bat
 ```
 
-El resultado queda en `dist\installer\Instalador_VISUALIA_1.8.0.exe`. La configuración privada y la clave API
+El resultado queda en `dist\installer\Instalador_VISUALIA_1.8.1.exe`. La configuración privada y la clave API
 se guardan en `%LOCALAPPDATA%\Visualia\.env`; no se incluyen en el instalador y se conservan al actualizar.
 
 ## Pruebas
